@@ -20,8 +20,10 @@ class LoginFrame(ctk.CTkFrame):
         self.client = api_client
         self.on_login_success = on_login_success
 
+        self.server_ready = False
         self._build_ui()
         self.after(80, self.email_entry.focus_set)
+        self._wake_server()
 
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
@@ -154,11 +156,27 @@ class LoginFrame(ctk.CTkFrame):
             text="",
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
             text_color=THEME["text_ruby"],
-            wraplength=360,
+            wraplength=300,
             justify="left",
             anchor="w",
         )
-        self.error_label.pack(fill="x", padx=SPACING["md"], pady=SPACING["sm"])
+        self.error_label.pack(side="left", fill="x", expand=True, padx=SPACING["md"], pady=SPACING["sm"])
+
+        self.retry_wake_btn = ctk.CTkButton(
+            self.error_banner,
+            text="Retry",
+            command=self._wake_server,
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            fg_color=THEME["card_bg_elevated"],
+            hover_color=THEME["surface_hover"],
+            text_color=THEME["text_primary"],
+            border_width=1,
+            border_color=THEME["border_subtle"],
+            width=64,
+            height=26,
+            corner_radius=RADIUS["sm"],
+            cursor="hand2",
+        )
 
         # Submit button
         self.login_btn = ctk.CTkButton(
@@ -190,19 +208,32 @@ class LoginFrame(ctk.CTkFrame):
         else:
             self.pw_entry.configure(show="*")
 
-    def _set_form_disabled(self, disabled: bool):
+    def _set_form_disabled(self, disabled: bool, button_text: str = "Sign In to Agent"):
         state = "disabled" if disabled else "normal"
         self.email_entry.configure(state=state)
         self.pw_entry.configure(state=state)
         self.show_pw_cb.configure(state=state)
         self.login_btn.configure(
             state=state,
-            text="Signing in..." if disabled else "Sign In to Agent",
+            text="Signing in..." if (disabled and button_text == "Sign In to Agent") else button_text,
         )
 
-    def _show_error(self, message: str):
+    def _show_banner(self, message: str, kind: str = "error", show_retry: bool = False):
         if message:
-            self.error_label.configure(text=f"⚠ {message}")
+            if kind == "info":
+                self.error_banner.configure(fg_color=THEME["card_bg_elevated"], border_color=THEME["blue"])
+                self.error_label.configure(text=message, text_color=THEME["text_secondary"])
+            else:
+                self.error_banner.configure(fg_color=THEME["toast_error_bg"], border_color=THEME["ruby"])
+                self.error_label.configure(text=f"⚠ {message}", text_color=THEME["text_ruby"])
+
+            if show_retry:
+                if not self.retry_wake_btn.winfo_manager():
+                    self.retry_wake_btn.pack(side="right", padx=(0, SPACING["sm"]), pady=SPACING["xs"])
+            else:
+                if self.retry_wake_btn.winfo_manager():
+                    self.retry_wake_btn.pack_forget()
+
             if not self.error_banner.winfo_manager():
                 self.error_banner.pack(
                     fill="x",
@@ -212,10 +243,45 @@ class LoginFrame(ctk.CTkFrame):
                 )
         else:
             self.error_label.configure(text="")
+            if self.retry_wake_btn.winfo_manager():
+                self.retry_wake_btn.pack_forget()
             if self.error_banner.winfo_manager():
                 self.error_banner.pack_forget()
 
+    def _show_error(self, message: str):
+        self._show_banner(message, kind="error", show_retry=False)
+
+    def _wake_server(self):
+        """Wakes backend server (handles Render cold starts) on a background thread."""
+        self.server_ready = False
+        self.login_btn.configure(state="disabled", text="Waking server...")
+        self._show_banner(
+            "Connecting to server... (first start may take up to a minute)",
+            kind="info",
+            show_retry=False,
+        )
+
+        def wake_task():
+            res = self.client.check_health(timeout=60.0)
+            self.after(0, lambda: self._on_wake_complete(res))
+
+        threading.Thread(target=wake_task, daemon=True).start()
+
+    def _on_wake_complete(self, res: Dict[str, Any]):
+        if not res.get("success"):
+            err_msg = res.get("error") or "Server unreachable. Please retry."
+            self.server_ready = False
+            self.login_btn.configure(state="disabled", text="Sign In to Agent")
+            self._show_banner(err_msg, kind="error", show_retry=True)
+            return
+
+        self.server_ready = True
+        self._show_banner("", kind="info", show_retry=False)
+        self.login_btn.configure(state="normal", text="Sign In to Agent")
+
     def _handle_login(self):
+        if not self.server_ready:
+            return
         email = self.email_entry.get().strip()
         password = self.pw_entry.get().strip()
 

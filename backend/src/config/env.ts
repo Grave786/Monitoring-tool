@@ -8,6 +8,16 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/monitoring_platform'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((val) => {
+      if (val !== undefined && val !== '') {
+        const num = Number(val);
+        return Number.isNaN(num) ? val === 'true' : num;
+      }
+      return process.env.NODE_ENV === 'production' ? 1 : 0;
+    }),
   JWT_SECRET: z.string().default('default-insecure-dev-jwt-secret'),
   JWT_REFRESH_SECRET: z.string().default('default-insecure-dev-refresh-secret'),
   LOG_LEVEL: z.string().default('info'),

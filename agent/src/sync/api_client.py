@@ -5,24 +5,34 @@ from ..utils.logger import setup_logger
 logger = setup_logger("AgentApiClient")
 
 class ApiClient:
-    def __init__(self, base_url: str, timeout: float = 10.0):
+    def __init__(self, base_url: str, timeout: float = 30.0, connect_timeout: float = 60.0):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.connect_timeout = connect_timeout
 
-    def check_health(self) -> Dict[str, Any]:
-        """Queries server health endpoint to verify connectivity."""
+    def _build_timeout(self, timeout_override: Optional[float] = None) -> httpx.Timeout:
+        read_timeout = timeout_override if timeout_override is not None else self.timeout
+        return httpx.Timeout(read_timeout, connect=self.connect_timeout)
+
+    def _friendly_error(self, exc: Exception) -> str:
+        if isinstance(exc, httpx.TimeoutException):
+            return "Server timed out (it may be waking up). Please try again."
+        if isinstance(exc, httpx.ConnectError):
+            return "Unable to connect to server. Please check your internet connection."
+        return str(exc)
+
+    def check_health(self, timeout: float = 60.0) -> Dict[str, Any]:
+        """Queries server health endpoint to verify connectivity (60s timeout for cold starts)."""
         url = f"{self.base_url}/health"
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout(timeout)) as client:
                 response = client.get(url)
                 response.raise_for_status()
                 return response.json()
-        except httpx.HTTPError as exc:
-            logger.error(f"HTTP error communicating with server at {url}: {exc}")
-            return {"success": False, "error": str(exc)}
         except Exception as exc:
-            logger.error(f"Unexpected error communicating with server: {exc}")
-            return {"success": False, "error": str(exc)}
+            msg = self._friendly_error(exc)
+            logger.error(f"Error communicating with server at {url}: {exc}")
+            return {"success": False, "error": msg}
 
     def pair_device(
         self,
@@ -52,13 +62,13 @@ class ApiClient:
             payload["assignedUserEmail"] = assigned_user_email
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"Device pairing failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def send_heartbeat(
         self,
@@ -73,13 +83,13 @@ class ApiClient:
             "X-Organisation-Id": organisation_id,
         }
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=telemetry, headers=headers)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"Heartbeat transmission failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def sync_attendance(
         self,
@@ -101,13 +111,13 @@ class ApiClient:
             "isIdle": is_idle,
         }
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload, headers=headers)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"Attendance sync failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def send_system_event(
         self,
@@ -127,13 +137,13 @@ class ApiClient:
             "details": details or {},
         }
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload, headers=headers)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"System event dispatch failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def sync_app_activity(
         self,
@@ -148,13 +158,13 @@ class ApiClient:
             "X-Organisation-Id": organisation_id,
         }
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=activities, headers=headers)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"App activity sync failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def sync_browser_activity(
         self,
@@ -169,13 +179,13 @@ class ApiClient:
             "X-Organisation-Id": organisation_id,
         }
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=activities, headers=headers)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"Browser activity sync failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def upload_screenshot(
         self,
@@ -203,13 +213,13 @@ class ApiClient:
             "activeProcess": active_process,
         }
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload, headers=headers)
                 response.raise_for_status()
                 return response.json()
         except Exception as exc:
             logger.error(f"Screenshot upload failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def login(
         self,
@@ -227,7 +237,7 @@ class ApiClient:
             payload["organisationSlug"] = organisation_slug
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload)
                 data = response.json()
                 if response.status_code >= 400:
@@ -238,7 +248,7 @@ class ApiClient:
                 return data
         except Exception as exc:
             logger.error(f"Agent login request failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def clock_in(
         self,
@@ -260,7 +270,7 @@ class ApiClient:
             payload["userId"] = user_id
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload, headers=headers)
                 data = response.json()
                 if response.status_code >= 400:
@@ -268,7 +278,7 @@ class ApiClient:
                 return data
         except Exception as exc:
             logger.error(f"Attendance clock-in failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def clock_out(
         self,
@@ -290,7 +300,7 @@ class ApiClient:
             payload["userId"] = user_id
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.post(url, json=payload, headers=headers)
                 data = response.json()
                 if response.status_code >= 400:
@@ -298,7 +308,7 @@ class ApiClient:
                 return data
         except Exception as exc:
             logger.error(f"Attendance clock-out failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
     def get_my_today(
         self,
@@ -317,7 +327,7 @@ class ApiClient:
             params["userId"] = user_id
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self._build_timeout()) as client:
                 response = client.get(url, headers=headers, params=params)
                 data = response.json()
                 if response.status_code >= 400:
@@ -325,6 +335,6 @@ class ApiClient:
                 return data
         except Exception as exc:
             logger.error(f"Fetch my today attendance failed: {exc}")
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": self._friendly_error(exc)}
 
 

@@ -114,20 +114,30 @@ class AgentApp(ctk.CTk):
         self._ensure_pairing_and_show_dashboard()
 
     def _ensure_pairing_and_show_dashboard(self):
-        """Pairs agent with backend under logged-in employee credentials."""
+        """Shows dashboard immediately and pairs/wakes backend on a background thread without freezing UI."""
         assigned_email = self.current_user.get("email") if self.current_user else None
         org_id = str(self.current_org.get("id")) if self.current_org else None
 
-        pair_res = self.client.pair_device(
-            machine_guid=self.machine_guid,
-            computer_name=self.computer_name,
-            os_platform=self.os_platform,
-            os_version=self.os_version,
-            agent_version=self.settings.agent_version,
-            organisation_id=org_id,
-            assigned_user_email=assigned_email,
-        )
+        self._show_dashboard_frame()
 
+        import threading
+
+        def pair_task():
+            self.client.check_health(timeout=60.0)
+            pair_res = self.client.pair_device(
+                machine_guid=self.machine_guid,
+                computer_name=self.computer_name,
+                os_platform=self.os_platform,
+                os_version=self.os_version,
+                agent_version=self.settings.agent_version,
+                organisation_id=org_id,
+                assigned_user_email=assigned_email,
+            )
+            self.after(0, lambda: self._apply_pair_result(pair_res, assigned_email))
+
+        threading.Thread(target=pair_task, daemon=True).start()
+
+    def _apply_pair_result(self, pair_res: Dict[str, Any], assigned_email: Optional[str]):
         if pair_res.get("success"):
             data = pair_res.get("data", {})
             self.device_token = data.get("deviceToken")
@@ -156,10 +166,16 @@ class AgentApp(ctk.CTk):
                 screenshot_interval_seconds=screenshot_interval,
             )
             logger.info(f"Agent successfully paired for {assigned_email}. Level: {policy_str.upper()}")
+
+            if isinstance(self.current_frame, DashboardFrame):
+                self.current_frame.device_token = self.device_token or ""
+                if paired_org_id:
+                    self.current_frame.organisation_id = str(paired_org_id)
+                self.current_frame.monitoring_policy = self.monitoring_policy
+                self.current_frame._on_heartbeat_settings({"settings": settings_info})
+                self.current_frame._load_today_attendance()
         else:
             logger.warning(f"Device pairing returned error: {pair_res.get('error')}")
-
-        self._show_dashboard_frame()
 
     def _show_dashboard_frame(self):
         if self.current_frame:

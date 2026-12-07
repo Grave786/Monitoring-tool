@@ -22,6 +22,11 @@ import { apiGlobalRateLimiter } from './middlewares/rateLimiter.js';
 export function createApp(): Application {
   const app: Application = express();
 
+  // Trust reverse proxy (e.g. Render) so req.ip and rate-limiting use real client IP
+  if (env.TRUST_PROXY) {
+    app.set('trust proxy', env.TRUST_PROXY);
+  }
+
   // Phase 13: Enhanced Security Headers via Helmet
   app.use(
     helmet({
@@ -39,10 +44,23 @@ export function createApp(): Application {
     })
   );
 
-  // CORS configuration
+  // CORS configuration (supports comma-separated origins; allows requests with no Origin header such as Python agent)
+  const allowedOrigins = env.CORS_ORIGIN.split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   app.use(
     cors({
-      origin: env.CORS_ORIGIN,
+      origin: (origin, callback) => {
+        if (!origin) {
+          return callback(null, true);
+        }
+        const normalized = origin.trim().replace(/\/+$/, '');
+        if (allowedOrigins.includes(normalized)) {
+          return callback(null, true);
+        }
+        return callback(new Error(`Origin ${origin} not allowed by CORS`));
+      },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Device-Token', 'X-Organisation-Id'],

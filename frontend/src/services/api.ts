@@ -108,6 +108,14 @@ export interface ComputerDevice {
   createdAt: string;
 }
 
+const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim();
+const API_ORIGIN = rawApiUrl
+  .replace(/\/+$/, '')
+  .replace(/\/api\/v1$/i, '')
+  .replace(/\/+$/, '');
+
+export const apiUrl = (path: string): string => `${API_ORIGIN}${path}`;
+
 const getAuthHeaders = (): HeadersInit => {
   const token = localStorage.getItem('workforce_access_token');
   return {
@@ -117,7 +125,7 @@ const getAuthHeaders = (): HeadersInit => {
 };
 
 export async function fetchSystemHealth(): Promise<HealthResponse> {
-  const response = await fetch('/api/v1/health');
+  const response = await fetch(apiUrl('/api/v1/health'));
   if (!response.ok) {
     throw new Error(`Health check failed with status: ${response.status}`);
   }
@@ -125,7 +133,7 @@ export async function fetchSystemHealth(): Promise<HealthResponse> {
 }
 
 export async function loginUser(payload: { email: string; password: string; organisationSlug?: string }) {
-  const response = await fetch('/api/v1/auth/login', {
+  const response = await fetch(apiUrl('/api/v1/auth/login'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -145,7 +153,7 @@ export async function registerOrganisation(payload: {
   adminPassword: string;
   plan?: string;
 }) {
-  const response = await fetch('/api/v1/auth/register-org', {
+  const response = await fetch(apiUrl('/api/v1/auth/register-org'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -158,7 +166,7 @@ export async function registerOrganisation(payload: {
 }
 
 export async function fetchCurrentUser() {
-  const response = await fetch('/api/v1/auth/me', {
+  const response = await fetch(apiUrl('/api/v1/auth/me'), {
     headers: getAuthHeaders(),
   });
   if (!response.ok) {
@@ -169,7 +177,7 @@ export async function fetchCurrentUser() {
 }
 
 export async function fetchOrganisation() {
-  const response = await fetch('/api/v1/organisations/current', {
+  const response = await fetch(apiUrl('/api/v1/organisations/current'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -180,7 +188,7 @@ export async function fetchOrganisation() {
 }
 
 export async function updateOrganisationSettings(settings: Partial<OrganisationSettings>, name?: string) {
-  const response = await fetch('/api/v1/organisations/current', {
+  const response = await fetch(apiUrl('/api/v1/organisations/current'), {
     method: 'PATCH',
     headers: getAuthHeaders(),
     body: JSON.stringify({ settings, name }),
@@ -193,7 +201,7 @@ export async function updateOrganisationSettings(settings: Partial<OrganisationS
 }
 
 export async function fetchTenantStats() {
-  const response = await fetch('/api/v1/organisations/stats', {
+  const response = await fetch(apiUrl('/api/v1/organisations/stats'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -209,7 +217,7 @@ export async function fetchUsersList(filters?: { role?: string; department?: str
   if (filters?.department) params.set('department', filters.department);
   if (filters?.search) params.set('search', filters.search);
 
-  const response = await fetch(`/api/v1/users?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/users?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -227,7 +235,7 @@ export async function createTenantUser(payload: {
   department?: string;
   designation?: string;
 }) {
-  const response = await fetch('/api/v1/users', {
+  const response = await fetch(apiUrl('/api/v1/users'), {
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -249,7 +257,7 @@ export async function updateTenantUser(
     status?: string;
   }
 ) {
-  const response = await fetch(`/api/v1/users/${userId}`, {
+  const response = await fetch(apiUrl(`/api/v1/users/${userId}`), {
     method: 'PATCH',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -262,7 +270,7 @@ export async function updateTenantUser(
 }
 
 export async function fetchRoles(): Promise<CustomRole[]> {
-  const response = await fetch('/api/v1/roles', {
+  const response = await fetch(apiUrl('/api/v1/roles'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -276,7 +284,7 @@ export async function createCustomRole(payload: {
   name: string;
   monitoringLevel: 'level_1' | 'level_2';
 }): Promise<CustomRole> {
-  const response = await fetch('/api/v1/roles', {
+  const response = await fetch(apiUrl('/api/v1/roles'), {
     method: 'POST',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -289,7 +297,7 @@ export async function createCustomRole(payload: {
 }
 
 export async function fetchRegisteredDevices(): Promise<ComputerDevice[]> {
-  const response = await fetch('/api/v1/agents/devices', {
+  const response = await fetch(apiUrl('/api/v1/agents/devices'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -300,7 +308,7 @@ export async function fetchRegisteredDevices(): Promise<ComputerDevice[]> {
 }
 
 export async function updateDevicePolicy(deviceId: string, payload: { monitoringLevel?: string; assignedUserId?: string }) {
-  const response = await fetch(`/api/v1/agents/devices/${deviceId}/policy`, {
+  const response = await fetch(apiUrl(`/api/v1/agents/devices/${deviceId}/policy`), {
     method: 'PATCH',
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
@@ -353,7 +361,7 @@ export interface AttendanceTodayResponse {
 }
 
 export async function fetchTodayAttendance(): Promise<AttendanceTodayResponse> {
-  const response = await fetch('/api/v1/attendance/today', {
+  const response = await fetch(apiUrl('/api/v1/attendance/today'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -369,7 +377,7 @@ export async function fetchTimesheets(filters?: { startDate?: string; endDate?: 
   if (filters?.endDate) params.set('endDate', filters.endDate);
   if (filters?.userId) params.set('userId', filters.userId);
 
-  const response = await fetch(`/api/v1/attendance/timesheets?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/attendance/timesheets?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -438,7 +446,7 @@ export async function fetchSystemEvents(filters?: { computerId?: string; eventTy
   if (filters?.eventType) params.set('eventType', filters.eventType);
   if (filters?.limit) params.set('limit', String(filters.limit));
 
-  const response = await fetch(`/api/v1/system-events?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/system-events?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -449,7 +457,7 @@ export async function fetchSystemEvents(filters?: { computerId?: string; eventTy
 }
 
 export async function fetchSystemEventStats(): Promise<SystemEventStatsResponse> {
-  const response = await fetch('/api/v1/system-events/stats', {
+  const response = await fetch(apiUrl('/api/v1/system-events/stats'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -514,7 +522,7 @@ export async function fetchTodayAppActivity(date?: string, userId?: string): Pro
   if (date) params.set('date', date);
   if (userId) params.set('userId', userId);
 
-  const response = await fetch(`/api/v1/app-activity/today?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/app-activity/today?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -532,7 +540,7 @@ export async function fetchAppActivityTimeline(filters?: { userId?: string; proc
   if (filters?.date) params.set('date', filters.date);
   if (filters?.limit) params.set('limit', String(filters.limit));
 
-  const response = await fetch(`/api/v1/app-activity/timeline?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/app-activity/timeline?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -591,7 +599,7 @@ export async function fetchTodayBrowserActivity(date?: string, userId?: string):
   if (date) params.set('date', date);
   if (userId) params.set('userId', userId);
 
-  const response = await fetch(`/api/v1/browser-activity/today?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/browser-activity/today?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -617,7 +625,7 @@ export async function fetchBrowserActivityTimeline(filters?: {
   if (filters?.search) params.set('search', filters.search);
   if (filters?.limit) params.set('limit', String(filters.limit));
 
-  const response = await fetch(`/api/v1/browser-activity/timeline?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/browser-activity/timeline?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -685,7 +693,7 @@ export async function fetchScreenshots(filters?: {
   if (filters?.page) params.set('page', String(filters.page));
   if (filters?.limit) params.set('limit', String(filters.limit));
 
-  const response = await fetch(`/api/v1/screenshots?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/screenshots?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -700,11 +708,11 @@ export async function fetchScreenshots(filters?: {
 
 export function getScreenshotImageUrl(id: string): string {
   const token = localStorage.getItem('workforce_access_token');
-  return `/api/v1/screenshots/${id}/image?token=${encodeURIComponent(token || '')}`;
+  return apiUrl(`/api/v1/screenshots/${id}/image?token=${encodeURIComponent(token || '')}`);
 }
 
 export async function deleteScreenshot(id: string): Promise<void> {
-  const response = await fetch(`/api/v1/screenshots/${id}`, {
+  const response = await fetch(apiUrl(`/api/v1/screenshots/${id}`), {
     method: 'DELETE',
     headers: getAuthHeaders(),
   });
@@ -807,7 +815,7 @@ export async function fetchReportSummary(filters?: {
   if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.department) params.set('department', filters.department);
 
-  const response = await fetch(`/api/v1/reports/summary?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/reports/summary?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -835,7 +843,7 @@ export async function fetchEmployeeReports(filters?: {
   if (filters?.page) params.set('page', String(filters.page));
   if (filters?.limit) params.set('limit', String(filters.limit));
 
-  const response = await fetch(`/api/v1/reports/employees?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/reports/employees?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -860,7 +868,7 @@ export async function exportReportCSV(filters: {
   if (filters.endDate) params.set('endDate', filters.endDate);
   if (filters.department) params.set('department', filters.department);
 
-  const response = await fetch(`/api/v1/reports/export/csv?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/reports/export/csv?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
 
@@ -937,7 +945,7 @@ export async function fetchAuditLogs(filters?: {
   if (filters?.page) params.set('page', String(filters.page));
   if (filters?.limit) params.set('limit', String(filters.limit));
 
-  const response = await fetch(`/api/v1/audit-logs?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/audit-logs?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -963,7 +971,7 @@ export async function exportAuditLogsCSV(filters?: {
   if (filters?.startDate) params.set('startDate', filters.startDate);
   if (filters?.endDate) params.set('endDate', filters.endDate);
 
-  const response = await fetch(`/api/v1/audit-logs/export/csv?${params.toString()}`, {
+  const response = await fetch(apiUrl(`/api/v1/audit-logs/export/csv?${params.toString()}`), {
     headers: getAuthHeaders(),
   });
 
@@ -1017,7 +1025,7 @@ export interface PurgeResult {
 }
 
 export async function fetchRetentionStatus(): Promise<RetentionStatus> {
-  const response = await fetch('/api/v1/organisations/current/retention/status', {
+  const response = await fetch(apiUrl('/api/v1/organisations/current/retention/status'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -1028,7 +1036,7 @@ export async function fetchRetentionStatus(): Promise<RetentionStatus> {
 }
 
 export async function triggerRetentionPurge(): Promise<PurgeResult> {
-  const response = await fetch('/api/v1/organisations/current/retention/run', {
+  const response = await fetch(apiUrl('/api/v1/organisations/current/retention/run'), {
     method: 'POST',
     headers: getAuthHeaders(),
   });

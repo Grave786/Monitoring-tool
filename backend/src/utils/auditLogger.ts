@@ -22,6 +22,7 @@ export interface AuditLogParams {
 
 export function extractClientIp(req?: Request): string {
   if (!req) return '127.0.0.1';
+  if (req.ip) return req.ip;
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string') {
     return forwarded.split(',')[0].trim();
