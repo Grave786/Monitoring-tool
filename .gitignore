@@ -1,0 +1,45 @@
+# Environment secrets (keep .env.example templates)
+.env
+.env.*
+!.env.example
+
+# Node.js dependencies & build outputs
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs & local SQLite databases
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+
+# Local uploaded screenshots mirror (keep .gitkeep tracked)
+backend/uploads/**
+!backend/uploads/digitalocean/
+!backend/uploads/digitalocean/screenshots/
+!backend/uploads/digitalocean/screenshots/.gitkeep
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo

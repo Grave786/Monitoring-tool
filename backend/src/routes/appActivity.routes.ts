@@ -1,0 +1,273 @@
+import { Router, Request, Response } from 'express';
+import { z } from 'zod';
+import mongoose from 'mongoose';
+import { AppActivity, AppCategory } from '../models/AppActivity.js';
+import { Computer } from '../models/Computer.js';
+import { User } from '../models/User.js';
+import { authenticateUser } from '../middlewares/auth.middleware.js';
+import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { logger } from '../utils/logger.js';
+import { getServerNow, getIstDateString } from '../utils/istTime.js';
+
+export const appActivityRouter = Router();
+
+const activityItemSchema = z.object({
+  appName: z.string().min(1),
+  processName: z.string().min(1),
+  windowTitle: z.string().min(1),
+  durationSeconds: z.number().min(0).max(300).default(0),
+  category: z
+    .enum([
+      'development',
+      'communication',
+      'productivity',
+      'browsing',
+      'entertainment',
+      'utilities',
+      'other',
+    ] as [AppCategory, ...AppCategory[]])
+    .optional(),
+  isProductive: z.boolean().optional(),
+  date: z.string().optional(),
+  userId: z.string().optional(),
+});
+
+const syncActivitySchema = z.union([
+  activityItemSchema,
+  z.array(activityItemSchema),
+]);
+
+// POST /api/v1/app-activity/sync - Ingests active application and window title slices
+appActivityRouter.post('/sync', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const token = (req.headers['x-device-token'] as string) || 
+      (req.headers.authorization?.startsWith('Bearer dev_') ? req.headers.authorization.split(' ')[1] : undefined);
+
+    let orgId: string | undefined = undefined;
+    let computerId: mongoose.Types.ObjectId | undefined = undefined;
+    let targetUserId: string | undefined = undefined;
+
+    if (token) {
+      const computer = await Computer.findOne({ deviceToken: token, status: { $ne: 'revoked' } });
+      if (!computer) {
+        res.status(401).json({
+          success: false,
+          message: 'Unrecognized or revoked device token.',
+          errorCode: 'DEVICE_UNRECOGNIZED',
+        });
+        return;
+      }
+      orgId = computer.organisationId.toString();
+      computerId = computer._id as mongoose.Types.ObjectId;
+      if (computer.assignedUserId) {
+        targetUserId = computer.assignedUserId.toString();
+      }
+    } else if (req.headers.authorization?.startsWith('Bearer ')) {
+      const { verifyAccessToken } = await import('../utils/auth.js');
+      try {
+        const payload = verifyAccessToken(req.headers.authorization.split(' ')[1]);
+        orgId = payload.organisationId;
+        targetUserId = payload.userId;
+      } catch {
+        res.status(401).json({ success: false, message: 'Invalid token.' });
+        return;
+      }
+    }
+
+    if (!orgId) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required to ingest application activity.',
+        errorCode: 'UNAUTHORIZED',
+      });
+      return;
+    }
+
+    const parsed = syncActivitySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid activity payload format',
+        errors: parsed.error.format(),
+      });
+      return;
+    }
+
+    const rawList = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
+    const now = getServerNow();
+    const today = getIstDateString(now);
+
+    // Fallback user if unassigned
+    if (!targetUserId) {
+      const defaultUser = await User.findOne({ organisationId: orgId, status: 'active' });
+      if (defaultUser) targetUserId = defaultUser._id.toString();
+    }
+
+    let processedCount = 0;
+
+    for (const item of rawList) {
+      const uId = item.userId || targetUserId;
+      if (!uId) continue;
+
+      const itemDate = today;
+
+      await AppActivity.findOneAndUpdate(
+        {
+          organisationId: orgId,
+          userId: uId,
+          date: itemDate,
+          processName: item.processName,
+          windowTitle: item.windowTitle,
+        },
+        {
+          $setOnInsert: {
+            appName: item.appName,
+            computerId,
+          },
+          $inc: { activeDurationSeconds: item.durationSeconds },
+          $set: {
+            category: item.category || 'other',
+            isProductive: item.isProductive !== undefined ? item.isProductive : true,
+            lastActiveAt: now,
+          },
+        },
+        { upsert: true, new: true }
+      );
+      processedCount++;
+    }
+
+    res.json({
+      success: true,
+      message: `Processed ${processedCount} application activity slices.`,
+      data: { processedCount },
+    });
+  } catch (error) {
+    logger.error(`Error syncing app activity: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to sync application activity.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// GET /api/v1/app-activity/today - Aggregated analytics for today's application usage
+appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const orgId = new mongoose.Types.ObjectId(req.organisationId);
+    const today = getIstDateString();
+
+    // Aggregated top applications by active duration
+    const topApps = await AppActivity.aggregate([
+      { $match: { organisationId: orgId, date: today } },
+      {
+        $group: {
+          _id: '$processName',
+          appName: { $first: '$appName' },
+          category: { $first: '$category' },
+          isProductive: { $first: '$isProductive' },
+          totalDurationSeconds: { $sum: '$activeDurationSeconds' },
+          windowTitlesCount: { $sum: 1 },
+        },
+      },
+      { $sort: { totalDurationSeconds: -1 } },
+      { $limit: 15 },
+    ]);
+
+    // Aggregated category breakdown
+    const categoryStats = await AppActivity.aggregate([
+      { $match: { organisationId: orgId, date: today } },
+      {
+        $group: {
+          _id: '$category',
+          totalSeconds: { $sum: '$activeDurationSeconds' },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { totalSeconds: -1 } },
+    ]);
+
+    let totalDurationSeconds = 0;
+    let productiveDurationSeconds = 0;
+
+    for (const app of topApps) {
+      totalDurationSeconds += app.totalDurationSeconds;
+      if (app.isProductive) {
+        productiveDurationSeconds += app.totalDurationSeconds;
+      }
+    }
+
+    const productivityRate =
+      totalDurationSeconds > 0
+        ? Math.round((productiveDurationSeconds / totalDurationSeconds) * 100)
+        : 100;
+
+    res.json({
+      success: true,
+      data: {
+        date: today,
+        summary: {
+          totalAppTimeSeconds: totalDurationSeconds,
+          productiveDurationSeconds,
+          unproductiveDurationSeconds: totalDurationSeconds - productiveDurationSeconds,
+          productivityPercentage: productivityRate,
+          uniqueAppsCount: topApps.length,
+        },
+        topApplications: topApps.map((a) => ({
+          processName: a._id,
+          appName: a.appName,
+          category: a.category,
+          isProductive: a.isProductive,
+          activeDurationSeconds: a.totalDurationSeconds,
+          windowTitlesCount: a.windowTitlesCount,
+        })),
+        categoryBreakdown: categoryStats.map((c) => ({
+          category: c._id,
+          totalSeconds: c.totalSeconds,
+          count: c.count,
+        })),
+      },
+    });
+  } catch (error) {
+    logger.error(`Error querying today app activity: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve application activity.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// GET /api/v1/app-activity/timeline - Detailed window title logs with filtering
+appActivityRouter.get('/timeline', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const orgId = req.organisationId;
+    const { userId, processName, category, date, limit = '100' } = req.query;
+
+    const query: Record<string, unknown> = { organisationId: orgId };
+
+    if (userId) query.userId = userId;
+    if (processName) query.processName = processName;
+    if (category) query.category = category;
+    query.date = date ? String(date) : getIstDateString();
+
+    const logs = await AppActivity.find(query)
+      .populate('userId', 'name email department')
+      .populate('computerId', 'computerName osPlatform')
+      .sort({ activeDurationSeconds: -1, lastActiveAt: -1 })
+      .limit(Math.min(parseInt(String(limit), 10) || 100, 300));
+
+    res.json({
+      success: true,
+      data: logs,
+      meta: { count: logs.length },
+    });
+  } catch (error) {
+    logger.error(`Error querying activity timeline: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve activity timeline.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});

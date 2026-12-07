@@ -1,0 +1,30 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode & test/lint caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build & installer artifacts
+build/
+dist/
+*.exe
+
+# Runtime logs & SQLite databases
+logs/
+*.log
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example

@@ -1,0 +1,256 @@
+import { Router, Request, Response } from 'express';
+import { z } from 'zod';
+import { Organisation } from '../models/Organisation.js';
+import { User } from '../models/User.js';
+import { Computer } from '../models/Computer.js';
+import { authenticateUser } from '../middlewares/auth.middleware.js';
+import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { logAuditEvent } from '../utils/auditLogger.js';
+import { getTenantRetentionStatus, purgeExpiredTenantData } from '../services/retention.service.js';
+import { logger } from '../utils/logger.js';
+
+export const organisationRouter = Router();
+
+// Apply auth and tenantGuard to all organisation routes
+organisationRouter.use(authenticateUser);
+organisationRouter.use(tenantGuard);
+
+// GET /api/v1/organisations/current
+organisationRouter.get('/current', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const org = await Organisation.findById(req.organisationId);
+    if (!org) {
+      res.status(404).json({
+        success: false,
+        message: 'Organisation not found.',
+        errorCode: 'ORGANISATION_NOT_FOUND',
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      data: org,
+    });
+  } catch (error) {
+    logger.error(`Error fetching organisation: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve organisation details.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+const updateSettingsSchema = z.object({
+  name: z.string().min(2).max(100).optional(),
+  domain: z.string().optional(),
+  settings: z.object({
+    defaultMonitoringLevel: z.enum(['level_1', 'level_2']).optional(),
+    screenshotIntervalSeconds: z.number().min(30).max(3600).optional(),
+    dataRetentionDays: z.number().min(7).max(365).optional(),
+    idleThresholdSeconds: z.number().min(30).max(1800).optional(),
+    shiftStart: z.string().regex(hhmmRegex, 'shiftStart must be 24-hour HH:mm').optional(),
+    shiftEnd: z.string().regex(hhmmRegex, 'shiftEnd must be 24-hour HH:mm').optional(),
+    lateAfter: z.string().regex(hhmmRegex, 'lateAfter must be 24-hour HH:mm').optional(),
+    earlyBefore: z.string().regex(hhmmRegex, 'earlyBefore must be 24-hour HH:mm').optional(),
+    workHours: z.object({
+      startTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+      endTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+      timezone: z.string().optional(),
+    }).optional(),
+  }).optional(),
+});
+
+// PATCH /api/v1/organisations/current - Admins only
+organisationRouter.patch('/current', requireRoles('admin'), async (req: Request, res: Response): Promise<void> => {
+  try {
+    const parsed = updateSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.format(),
+      });
+      return;
+    }
+
+    const org = await Organisation.findById(req.organisationId);
+    if (!org) {
+      res.status(404).json({
+        success: false,
+        message: 'Organisation not found.',
+        errorCode: 'ORGANISATION_NOT_FOUND',
+      });
+      return;
+    }
+
+    if (parsed.data.name) org.name = parsed.data.name;
+    if (parsed.data.domain !== undefined) org.domain = parsed.data.domain;
+    if (parsed.data.settings) {
+      const nextShiftStart = parsed.data.settings.shiftStart ?? org.settings.shiftStart ?? '10:00';
+      const nextLateAfter = parsed.data.settings.lateAfter ?? org.settings.lateAfter ?? '10:10';
+      const nextEarlyBefore = parsed.data.settings.earlyBefore ?? org.settings.earlyBefore ?? '18:55';
+      const nextShiftEnd = parsed.data.settings.shiftEnd ?? org.settings.shiftEnd ?? '19:00';
+
+      if (
+        !(
+          toMinutes(nextShiftStart) <= toMinutes(nextLateAfter) &&
+          toMinutes(nextLateAfter) < toMinutes(nextEarlyBefore) &&
+          toMinutes(nextEarlyBefore) <= toMinutes(nextShiftEnd)
+        )
+      ) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid shift timings: must satisfy shiftStart <= lateAfter < earlyBefore <= shiftEnd (overnight shifts are not supported).',
+          errorCode: 'INVALID_SHIFT_TIMINGS',
+        });
+        return;
+      }
+
+      const existingSettings =
+        typeof (org.settings as any)?.toObject === 'function'
+          ? (org.settings as any).toObject()
+          : { ...(org.settings || {}) };
+
+      org.settings = {
+        ...existingSettings,
+        ...parsed.data.settings,
+        shiftStart: nextShiftStart,
+        shiftEnd: nextShiftEnd,
+        lateAfter: nextLateAfter,
+        earlyBefore: nextEarlyBefore,
+        workHours: {
+          ...(existingSettings.workHours || {}),
+          ...(parsed.data.settings.workHours || {}),
+        },
+      };
+      org.markModified('settings');
+    }
+
+    await org.save();
+
+    logAuditEvent({
+      req,
+      action: parsed.data.settings ? 'MONITORING_POLICY_CHANGED' : 'ORGANISATION_UPDATED',
+      category: 'policy',
+      severity: 'warning',
+      resourceType: 'Organisation',
+      resourceId: org._id.toString(),
+      description: `Updated organisation compliance policies and settings for '${org.name}'`,
+      details: {
+        defaultLevel: parsed.data.settings?.defaultMonitoringLevel,
+        screenshotInterval: parsed.data.settings?.screenshotIntervalSeconds,
+        retentionDays: parsed.data.settings?.dataRetentionDays,
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'Organisation settings updated successfully.',
+      data: org,
+    });
+  } catch (error) {
+    logger.error(`Error updating organisation: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update organisation settings.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// GET /api/v1/organisations/stats
+organisationRouter.get('/stats', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const orgId = req.organisationId;
+
+    const [totalUsers, activeUsers, totalComputers, activeComputers] = await Promise.all([
+      User.countDocuments({ organisationId: orgId }),
+      User.countDocuments({ organisationId: orgId, status: 'active' }),
+      Computer.countDocuments({ organisationId: orgId }),
+      Computer.countDocuments({
+        organisationId: orgId,
+        status: 'active',
+        lastHeartbeatAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) }, // heartbeats in past 5 min
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        totalUsers,
+        activeUsers,
+        totalComputers,
+        activeComputers,
+        systemHealth: 'healthy',
+      },
+    });
+  } catch (error) {
+    logger.error(`Error fetching tenant stats: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve stats.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// GET /api/v1/organisations/current/retention/status - Admins only
+organisationRouter.get(
+  '/current/retention/status',
+  requireRoles('admin'),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const status = await getTenantRetentionStatus(req.organisationId!);
+      res.json({
+        success: true,
+        data: status,
+      });
+    } catch (error) {
+      logger.error('Error fetching retention status:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to retrieve data retention diagnostics.',
+        errorCode: 'RETENTION_STATUS_ERROR',
+      });
+    }
+  }
+);
+
+// POST /api/v1/organisations/current/retention/run - Execute manual retention purge (Admin only)
+organisationRouter.post(
+  '/current/retention/run',
+  requireRoles('admin'),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const result = await purgeExpiredTenantData(req.organisationId!, {
+        userId: req.user?.userId,
+        actorName: req.user?.email ? req.user.email.split('@')[0] : 'Administrator',
+        actorEmail: req.user?.email,
+      });
+
+      res.json({
+        success: true,
+        message: 'Data retention lifecycle purge executed successfully.',
+        data: result,
+      });
+    } catch (error) {
+      logger.error('Error executing retention purge:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to execute data retention purge.',
+        errorCode: 'RETENTION_PURGE_ERROR',
+      });
+    }
+  }
+);
+

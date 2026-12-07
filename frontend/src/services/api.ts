@@ -1,0 +1,1045 @@
+export interface HealthResponse {
+  success: boolean;
+  message: string;
+  data: {
+    status: 'healthy' | 'degraded';
+    timestamp: string;
+    uptimeSeconds: number;
+    environment: string;
+    version: string;
+    database: {
+      state: string;
+      connected: boolean;
+      host: string;
+      databaseName: string;
+    };
+    system: {
+      nodeVersion: string;
+      memoryUsageMb: {
+        rss: number;
+        heapTotal: number;
+        heapUsed: number;
+      };
+    };
+  };
+  meta: {
+    serverTime: number;
+  };
+}
+
+export interface User {
+  id?: string;
+  _id?: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'manager' | 'hr' | 'bda' | 'employee' | (string & {});
+  department?: string;
+  designation?: string;
+  status: 'active' | 'inactive' | 'suspended';
+  createdAt?: string;
+}
+
+export interface CustomRole {
+  _id: string;
+  organisationId: string;
+  name: string;
+  normalizedName: string;
+  monitoringLevel: 'level_1' | 'level_2';
+  createdAt?: string;
+}
+
+export interface OrganisationSettings {
+  defaultMonitoringLevel: 'level_1' | 'level_2';
+  screenshotIntervalSeconds: number;
+  dataRetentionDays: number;
+  idleThresholdSeconds: number;
+  shiftStart?: string;
+  shiftEnd?: string;
+  lateAfter?: string;
+  earlyBefore?: string;
+  workHours?: {
+    startTime: string;
+    endTime: string;
+    timezone: string;
+  };
+}
+
+export interface Organisation {
+  id: string;
+  name: string;
+  slug: string;
+  domain?: string;
+  plan: 'starter' | 'business' | 'enterprise';
+  status: 'active' | 'suspended' | 'trial';
+  settings: OrganisationSettings;
+}
+
+export interface ComputerDevice {
+  id: string;
+  computerName: string;
+  machineGuid: string;
+  osPlatform: string;
+  osVersion: string;
+  agentVersion: string;
+  status: 'online' | 'offline';
+  sessionState?: 'unlocked' | 'locked' | 'sleeping' | 'shutdown';
+  powerStatus?: {
+    batteryPercent?: number;
+    isPlugged?: boolean;
+    powerSource?: 'AC' | 'Battery';
+  };
+  monitoringLevel: 'level_1' | 'level_2';
+  assignedUser?: {
+    _id: string;
+    name: string;
+    email: string;
+    role: string;
+    department?: string;
+  };
+  lastHeartbeatAt?: string;
+  telemetry?: {
+    cpuPercent?: number;
+    memoryPercent?: number;
+    diskPercent?: number;
+    activeWindow?: string;
+    activeProcess?: string;
+    uptimeSeconds?: number;
+  };
+  createdAt: string;
+}
+
+const getAuthHeaders = (): HeadersInit => {
+  const token = localStorage.getItem('workforce_access_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+};
+
+export async function fetchSystemHealth(): Promise<HealthResponse> {
+  const response = await fetch('/api/v1/health');
+  if (!response.ok) {
+    throw new Error(`Health check failed with status: ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function loginUser(payload: { email: string; password: string; organisationSlug?: string }) {
+  const response = await fetch('/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Login failed');
+  }
+  return data.data;
+}
+
+export async function registerOrganisation(payload: {
+  organisationName: string;
+  organisationSlug: string;
+  adminName: string;
+  adminEmail: string;
+  adminPassword: string;
+  plan?: string;
+}) {
+  const response = await fetch('/api/v1/auth/register-org', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Registration failed');
+  }
+  return data.data;
+}
+
+export async function fetchCurrentUser() {
+  const response = await fetch('/api/v1/auth/me', {
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error('Failed to retrieve current user session');
+  }
+  const data = await response.json();
+  return data.data;
+}
+
+export async function fetchOrganisation() {
+  const response = await fetch('/api/v1/organisations/current', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch organisation');
+  }
+  return data.data;
+}
+
+export async function updateOrganisationSettings(settings: Partial<OrganisationSettings>, name?: string) {
+  const response = await fetch('/api/v1/organisations/current', {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ settings, name }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update settings');
+  }
+  return data.data;
+}
+
+export async function fetchTenantStats() {
+  const response = await fetch('/api/v1/organisations/stats', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch tenant stats');
+  }
+  return data.data;
+}
+
+export async function fetchUsersList(filters?: { role?: string; department?: string; search?: string }) {
+  const params = new URLSearchParams();
+  if (filters?.role) params.set('role', filters.role);
+  if (filters?.department) params.set('department', filters.department);
+  if (filters?.search) params.set('search', filters.search);
+
+  const response = await fetch(`/api/v1/users?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch users');
+  }
+  return data.data;
+}
+
+export async function createTenantUser(payload: {
+  name: string;
+  email: string;
+  password: string;
+  role: string;
+  department?: string;
+  designation?: string;
+}) {
+  const response = await fetch('/api/v1/users', {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to create user');
+  }
+  return data.data;
+}
+
+export async function updateTenantUser(
+  userId: string,
+  payload: {
+    name?: string;
+    role?: string;
+    department?: string;
+    designation?: string;
+    status?: string;
+  }
+) {
+  const response = await fetch(`/api/v1/users/${userId}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update user');
+  }
+  return data.data;
+}
+
+export async function fetchRoles(): Promise<CustomRole[]> {
+  const response = await fetch('/api/v1/roles', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch roles');
+  }
+  return data.data;
+}
+
+export async function createCustomRole(payload: {
+  name: string;
+  monitoringLevel: 'level_1' | 'level_2';
+}): Promise<CustomRole> {
+  const response = await fetch('/api/v1/roles', {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to create role');
+  }
+  return data.data;
+}
+
+export async function fetchRegisteredDevices(): Promise<ComputerDevice[]> {
+  const response = await fetch('/api/v1/agents/devices', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch devices');
+  }
+  return data.data;
+}
+
+export async function updateDevicePolicy(deviceId: string, payload: { monitoringLevel?: string; assignedUserId?: string }) {
+  const response = await fetch(`/api/v1/agents/devices/${deviceId}/policy`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update device policy');
+  }
+  return data.data;
+}
+
+export interface AttendanceAttendee {
+  id: string;
+  user?: {
+    _id: string;
+    name: string;
+    email: string;
+    role: string;
+    department?: string;
+    designation?: string;
+  };
+  computer?: {
+    _id: string;
+    computerName: string;
+    osPlatform: string;
+    monitoringLevel: string;
+  };
+  date: string;
+  clockIn: string;
+  clockOut: string;
+  totalActiveSeconds: number;
+  totalIdleSeconds: number;
+  totalWorkSeconds: number;
+  productivityScore: number;
+  isOnline: boolean;
+  isCurrentlyActive: boolean;
+  status: string;
+  lastSyncAt: string;
+}
+
+export interface AttendanceTodayResponse {
+  date: string;
+  summary: {
+    totalPresent: number;
+    currentlyActive: number;
+    currentlyIdle: number;
+    averageProductivity: number;
+  };
+  attendees: AttendanceAttendee[];
+}
+
+export async function fetchTodayAttendance(): Promise<AttendanceTodayResponse> {
+  const response = await fetch('/api/v1/attendance/today', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch attendance summary');
+  }
+  return data.data;
+}
+
+export async function fetchTimesheets(filters?: { startDate?: string; endDate?: string; userId?: string }) {
+  const params = new URLSearchParams();
+  if (filters?.startDate) params.set('startDate', filters.startDate);
+  if (filters?.endDate) params.set('endDate', filters.endDate);
+  if (filters?.userId) params.set('userId', filters.userId);
+
+  const response = await fetch(`/api/v1/attendance/timesheets?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch timesheets');
+  }
+  return data.data;
+}
+
+export interface SystemEventItem {
+  _id: string;
+  computerId?: {
+    _id: string;
+    computerName: string;
+    machineGuid: string;
+    osPlatform: string;
+  };
+  userId?: {
+    _id: string;
+    name: string;
+    email: string;
+    department?: string;
+  };
+  eventType:
+    | 'startup'
+    | 'shutdown'
+    | 'lock'
+    | 'unlock'
+    | 'sleep'
+    | 'wake'
+    | 'power_plugged'
+    | 'power_unplugged'
+    | 'battery_low';
+  eventTimestamp: string;
+  details?: {
+    batteryPercent?: number;
+    isPlugged?: boolean;
+    powerSource?: 'AC' | 'Battery';
+    bootTime?: string;
+    uptimeSeconds?: number;
+    notes?: string;
+  };
+}
+
+export interface SystemEventStatsResponse {
+  summary: {
+    startupsToday: number;
+    locksToday: number;
+    sleepsToday: number;
+    totalEventsToday: number;
+  };
+  powerOverview: {
+    onACCount: number;
+    onBatteryCount: number;
+    totalMonitored: number;
+  };
+  sessionOverview: {
+    lockedCount: number;
+    unlockedCount: number;
+  };
+}
+
+export async function fetchSystemEvents(filters?: { computerId?: string; eventType?: string; limit?: number }): Promise<SystemEventItem[]> {
+  const params = new URLSearchParams();
+  if (filters?.computerId) params.set('computerId', filters.computerId);
+  if (filters?.eventType) params.set('eventType', filters.eventType);
+  if (filters?.limit) params.set('limit', String(filters.limit));
+
+  const response = await fetch(`/api/v1/system-events?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch system events');
+  }
+  return data.data;
+}
+
+export async function fetchSystemEventStats(): Promise<SystemEventStatsResponse> {
+  const response = await fetch('/api/v1/system-events/stats', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch system event stats');
+  }
+  return data.data;
+}
+
+export interface TopApplicationItem {
+  processName: string;
+  appName: string;
+  category: string;
+  isProductive: boolean;
+  activeDurationSeconds: number;
+  windowTitlesCount: number;
+}
+
+export interface CategoryBreakdownItem {
+  category: string;
+  totalSeconds: number;
+  count: number;
+}
+
+export interface TodayAppActivityResponse {
+  date: string;
+  summary: {
+    totalAppTimeSeconds: number;
+    productiveDurationSeconds: number;
+    unproductiveDurationSeconds: number;
+    productivityPercentage: number;
+    uniqueAppsCount: number;
+  };
+  topApplications: TopApplicationItem[];
+  categoryBreakdown: CategoryBreakdownItem[];
+}
+
+export interface AppActivityTimelineItem {
+  _id: string;
+  appName: string;
+  processName: string;
+  windowTitle: string;
+  activeDurationSeconds: number;
+  category: string;
+  isProductive: boolean;
+  lastActiveAt: string;
+  userId?: {
+    _id: string;
+    name: string;
+    email: string;
+    department?: string;
+  };
+  computerId?: {
+    _id: string;
+    computerName: string;
+    osPlatform: string;
+  };
+}
+
+export async function fetchTodayAppActivity(date?: string, userId?: string): Promise<TodayAppActivityResponse> {
+  const params = new URLSearchParams();
+  if (date) params.set('date', date);
+  if (userId) params.set('userId', userId);
+
+  const response = await fetch(`/api/v1/app-activity/today?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch app activity analytics');
+  }
+  return data.data;
+}
+
+export async function fetchAppActivityTimeline(filters?: { userId?: string; processName?: string; category?: string; date?: string; limit?: number }): Promise<AppActivityTimelineItem[]> {
+  const params = new URLSearchParams();
+  if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.processName) params.set('processName', filters.processName);
+  if (filters?.category) params.set('category', filters.category);
+  if (filters?.date) params.set('date', filters.date);
+  if (filters?.limit) params.set('limit', String(filters.limit));
+
+  const response = await fetch(`/api/v1/app-activity/timeline?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch activity timeline');
+  }
+  return data.data;
+}
+
+// Phase 9: Browser Activity Tracking Types & APIs
+export interface BrowserDomainItem {
+  _id: string;
+  domain: string;
+  browserName: 'Google Chrome' | 'Microsoft Edge' | 'Mozilla Firefox' | 'Brave' | 'Other';
+  pageTitle: string;
+  category: string;
+  isProductive: boolean;
+  activeDurationSeconds: number;
+  visitCount: number;
+  lastActiveAt: string;
+  userId?: {
+    _id: string;
+    name?: string;
+    email: string;
+    department?: string;
+  };
+  computerId?: {
+    _id: string;
+    computerName?: string;
+    osPlatform?: string;
+  };
+}
+
+export interface BrowserBreakdownItem {
+  browserName: string;
+  totalSeconds: number;
+  count: number;
+}
+
+export interface TodayBrowserActivityResponse {
+  date: string;
+  summary: {
+    totalBrowserTimeSeconds: number;
+    productiveDurationSeconds: number;
+    unproductiveDurationSeconds: number;
+    productivityPercentage: number;
+    uniqueDomainsCount: number;
+  };
+  topDomains: BrowserDomainItem[];
+  categoryBreakdown: CategoryBreakdownItem[];
+  browserBreakdown: BrowserBreakdownItem[];
+}
+
+export async function fetchTodayBrowserActivity(date?: string, userId?: string): Promise<TodayBrowserActivityResponse> {
+  const params = new URLSearchParams();
+  if (date) params.set('date', date);
+  if (userId) params.set('userId', userId);
+
+  const response = await fetch(`/api/v1/browser-activity/today?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch browser activity summary');
+  }
+  return data.data;
+}
+
+export async function fetchBrowserActivityTimeline(filters?: {
+  userId?: string;
+  date?: string;
+  category?: string;
+  browser?: string;
+  search?: string;
+  limit?: number;
+}): Promise<BrowserDomainItem[]> {
+  const params = new URLSearchParams();
+  if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.date) params.set('date', filters.date);
+  if (filters?.category) params.set('category', filters.category);
+  if (filters?.browser) params.set('browser', filters.browser);
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.limit) params.set('limit', String(filters.limit));
+
+  const response = await fetch(`/api/v1/browser-activity/timeline?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch browser activity timeline');
+  }
+  return data.data;
+}
+
+// Phase 10: Screenshot Types & APIs (REQ-009, REQ-010, REQ-034)
+export interface ScreenshotItem {
+  _id: string;
+  organisationId: string;
+  userId?: {
+    _id: string;
+    name?: string;
+    email: string;
+    department?: string;
+  };
+  computerId?: {
+    _id: string;
+    computerName?: string;
+    osPlatform?: string;
+  };
+  date: string;
+  timestamp: string;
+  filePath: string;
+  publicUrl?: string;
+  storageProvider?: 'spaces' | 'local';
+  signedUrl?: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  width: number;
+  height: number;
+  activeWindow: string;
+  activeProcess: string;
+  monitoringLevel: 'level_1' | 'level_2';
+  isArchived: boolean;
+  createdAt: string;
+}
+
+export interface ScreenshotsResponse {
+  data: ScreenshotItem[];
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export async function fetchScreenshots(filters?: {
+  userId?: string;
+  date?: string;
+  processName?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<ScreenshotsResponse> {
+  const params = new URLSearchParams();
+  if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.date) params.set('date', filters.date);
+  if (filters?.processName) params.set('processName', filters.processName);
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.limit) params.set('limit', String(filters.limit));
+
+  const response = await fetch(`/api/v1/screenshots?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch screenshots');
+  }
+  return {
+    data: data.data,
+    pagination: data.pagination,
+  };
+}
+
+export function getScreenshotImageUrl(id: string): string {
+  const token = localStorage.getItem('workforce_access_token');
+  return `/api/v1/screenshots/${id}/image?token=${encodeURIComponent(token || '')}`;
+}
+
+export async function deleteScreenshot(id: string): Promise<void> {
+  const response = await fetch(`/api/v1/screenshots/${id}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to delete screenshot');
+  }
+}
+
+// --------------------------------------------------------------------------
+// Phase 11: Workforce Analytics & Reporting Services (REQ-030)
+// --------------------------------------------------------------------------
+
+export interface DailyTrendMetric {
+  date: string;
+  activeHours: number;
+  idleHours: number;
+  totalHours: number;
+  employeeCount: number;
+  productivityScore: number;
+}
+
+export interface AppCategoryMetric {
+  category: string;
+  durationSeconds: number;
+  hours: number;
+  percentage: number;
+}
+
+export interface TopAppMetric {
+  processName: string;
+  appName: string;
+  category: string;
+  isProductive: boolean;
+  durationSeconds: number;
+  hours: number;
+  percentage: number;
+}
+
+export interface TopDomainMetric {
+  domain: string;
+  category: string;
+  isProductive: boolean;
+  durationSeconds: number;
+  hours: number;
+  visitCount: number;
+  percentage: number;
+}
+
+export interface ReportSummary {
+  period: {
+    startDate: string;
+    endDate: string;
+  };
+  metrics: {
+    totalWorkSeconds: number;
+    totalActiveSeconds: number;
+    totalIdleSeconds: number;
+    totalWorkHours: number;
+    totalActiveHours: number;
+    totalIdleHours: number;
+    productivityRate: number;
+    activeEmployees: number;
+    totalEmployees: number;
+    averageDailyActiveHours: number;
+    averageDailyTotalHours: number;
+  };
+  dailyTrends: DailyTrendMetric[];
+  appCategories: AppCategoryMetric[];
+  topApps: TopAppMetric[];
+  topDomains: TopDomainMetric[];
+}
+
+export interface EmployeeReport {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  department: string;
+  designation: string;
+  status: string;
+  daysPresent: number;
+  totalWorkHours: number;
+  activeHours: number;
+  idleHours: number;
+  productivityScore: number;
+  topApp: string;
+  lastActiveAt?: string;
+}
+
+export async function fetchReportSummary(filters?: {
+  startDate?: string;
+  endDate?: string;
+  userId?: string;
+  department?: string;
+}): Promise<ReportSummary> {
+  const params = new URLSearchParams();
+  if (filters?.startDate) params.set('startDate', filters.startDate);
+  if (filters?.endDate) params.set('endDate', filters.endDate);
+  if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.department) params.set('department', filters.department);
+
+  const response = await fetch(`/api/v1/reports/summary?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch workforce summary analytics');
+  }
+  return data.data;
+}
+
+export async function fetchEmployeeReports(filters?: {
+  startDate?: string;
+  endDate?: string;
+  department?: string;
+  role?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<{ data: EmployeeReport[]; pagination: { total: number; page: number; limit: number; totalPages: number } }> {
+  const params = new URLSearchParams();
+  if (filters?.startDate) params.set('startDate', filters.startDate);
+  if (filters?.endDate) params.set('endDate', filters.endDate);
+  if (filters?.department) params.set('department', filters.department);
+  if (filters?.role) params.set('role', filters.role);
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.limit) params.set('limit', String(filters.limit));
+
+  const response = await fetch(`/api/v1/reports/employees?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch employee reports');
+  }
+  return {
+    data: data.data,
+    pagination: data.pagination,
+  };
+}
+
+export async function exportReportCSV(filters: {
+  type: 'timesheets' | 'employees' | 'applications' | 'browsing';
+  startDate?: string;
+  endDate?: string;
+  department?: string;
+}): Promise<void> {
+  const params = new URLSearchParams();
+  params.set('type', filters.type);
+  if (filters.startDate) params.set('startDate', filters.startDate);
+  if (filters.endDate) params.set('endDate', filters.endDate);
+  if (filters.department) params.set('department', filters.department);
+
+  const response = await fetch(`/api/v1/reports/export/csv?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => null);
+    throw new Error(err?.message || 'Failed to generate CSV export');
+  }
+
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.href = url;
+  a.download = `workforce-report-${filters.type}-${filters.startDate || 'all'}-to-${filters.endDate || 'now'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+}
+
+// --------------------------------------------------------------------------
+// Phase 12: Comprehensive Audit Logging Services (REQ-031)
+// --------------------------------------------------------------------------
+
+export interface AuditLogItem {
+  id: string;
+  actorName: string;
+  actorEmail?: string;
+  action: string;
+  category: 'authentication' | 'user_management' | 'policy' | 'device' | 'monitoring' | 'security';
+  severity: 'info' | 'warning' | 'critical';
+  resourceType: string;
+  resourceId?: string;
+  description: string;
+  details?: Record<string, any>;
+  ipAddress: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export interface AuditLogsResponse {
+  data: AuditLogItem[];
+  stats: {
+    totalAllTime: number;
+    info: number;
+    warning: number;
+    critical: number;
+  };
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export async function fetchAuditLogs(filters?: {
+  category?: string;
+  severity?: string;
+  action?: string;
+  search?: string;
+  startDate?: string;
+  endDate?: string;
+  page?: number;
+  limit?: number;
+}): Promise<AuditLogsResponse> {
+  const params = new URLSearchParams();
+  if (filters?.category) params.set('category', filters.category);
+  if (filters?.severity) params.set('severity', filters.severity);
+  if (filters?.action) params.set('action', filters.action);
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.startDate) params.set('startDate', filters.startDate);
+  if (filters?.endDate) params.set('endDate', filters.endDate);
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.limit) params.set('limit', String(filters.limit));
+
+  const response = await fetch(`/api/v1/audit-logs?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch audit logs');
+  }
+  return {
+    data: data.data,
+    stats: data.stats,
+    pagination: data.pagination,
+  };
+}
+
+export async function exportAuditLogsCSV(filters?: {
+  category?: string;
+  severity?: string;
+  startDate?: string;
+  endDate?: string;
+}): Promise<void> {
+  const params = new URLSearchParams();
+  if (filters?.category) params.set('category', filters.category);
+  if (filters?.severity) params.set('severity', filters.severity);
+  if (filters?.startDate) params.set('startDate', filters.startDate);
+  if (filters?.endDate) params.set('endDate', filters.endDate);
+
+  const response = await fetch(`/api/v1/audit-logs/export/csv?${params.toString()}`, {
+    headers: getAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => null);
+    throw new Error(err?.message || 'Failed to export audit logs CSV');
+  }
+
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.href = url;
+  a.download = `audit-logs-export-${filters?.startDate || 'all'}-to-${filters?.endDate || 'now'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+}
+
+// --------------------------------------------------------------------------
+// Phase 14: Data Retention & Automated Purge Engine Services (REQ-033)
+// --------------------------------------------------------------------------
+
+export interface RetentionStatus {
+  retentionDays: number;
+  cutoffDate: string;
+  counts: {
+    screenshots: number;
+    estimatedBytes: number;
+    estimatedMb: number;
+    systemEvents: number;
+    appActivities: number;
+    browserActivities: number;
+  };
+}
+
+export interface PurgeResult {
+  organisationId: string;
+  organisationName: string;
+  retentionDays: number;
+  cutoffDate: string;
+  purged: {
+    screenshots: number;
+    bytesFreed: number;
+    mbFreed: number;
+    systemEvents: number;
+    appActivities: number;
+    browserActivities: number;
+  };
+}
+
+export async function fetchRetentionStatus(): Promise<RetentionStatus> {
+  const response = await fetch('/api/v1/organisations/current/retention/status', {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch retention diagnostics');
+  }
+  return data.data;
+}
+
+export async function triggerRetentionPurge(): Promise<PurgeResult> {
+  const response = await fetch('/api/v1/organisations/current/retention/run', {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to execute retention purge');
+  }
+  return data.data;
+}
+
+
+
+
+

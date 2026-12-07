@@ -1,0 +1,281 @@
+import json
+import socket
+import platform
+import customtkinter as ctk
+from typing import Optional, Dict, Any
+
+from .theme import THEME
+from .modal_utils import center_window_on_screen, enable_windows_dpi_awareness
+from .login_frame import LoginFrame
+from .dashboard_frame import DashboardFrame
+from ..config.settings import get_settings
+from ..config.policy import MonitoringPolicy
+from ..storage.sqlite import LocalStorage
+from ..sync.api_client import ApiClient
+from ..system.metrics import get_machine_guid
+from ..utils.logger import setup_logger
+
+logger = setup_logger("AgentApp")
+
+class AgentApp(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+
+        enable_windows_dpi_awareness()
+
+        # Appearance configuration
+        ctk.set_appearance_mode("Dark")
+        ctk.set_default_color_theme("blue")
+
+        self._base_title = "WorkforceIQ Monitoring Agent"
+        self.title(self._base_title)
+        self.minsize(720, 600)
+        center_window_on_screen(self, 880, 740)
+        self.configure(fg_color=THEME["bg_dark"])
+
+        # Dependencies
+        self.settings = get_settings()
+        self.storage = LocalStorage(self.settings.sqlite_db_path)
+        self.client = ApiClient(self.settings.api_base_url)
+
+        # Machine identification
+        self.machine_guid = get_machine_guid()
+        self.computer_name = socket.gethostname()
+        self.os_platform = platform.system()
+        self.os_version = platform.version()
+
+        # Session state
+        self.current_user: Optional[Dict[str, Any]] = None
+        self.current_org: Optional[Dict[str, Any]] = None
+        self.device_token: Optional[str] = None
+        self.monitoring_policy = MonitoringPolicy()
+        self.idle_threshold = 180.0
+        self.shift_timings: Dict[str, str] = {
+            "shiftStart": "10:00",
+            "shiftEnd": "19:00",
+            "lateAfter": "10:10",
+            "earlyBefore": "18:55",
+        }
+
+        # Frame container
+        self.current_frame: Optional[ctk.CTkFrame] = None
+
+        # Clean shutdown handler
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        # Initial bootstrap: check for cached user session or show login
+        self._bootstrap_session()
+
+    def _bootstrap_session(self):
+        """Checks local SQLite storage for saved user session and device pairing."""
+        cached_user_json = self.storage.get_metadata("cached_user_profile")
+        cached_org_json = self.storage.get_metadata("cached_org_profile")
+        self.device_token = self.storage.get_metadata("device_token") or self.settings.device_token
+
+        if cached_user_json and cached_org_json:
+            try:
+                self.current_user = json.loads(cached_user_json)
+                self.current_org = json.loads(cached_org_json)
+                logger.info(f"Loaded existing session for user: {self.current_user.get('email')}")
+                self._ensure_pairing_and_show_dashboard()
+                return
+            except Exception as exc:
+                logger.warning(f"Could not parse cached session: {exc}")
+
+        # Show login frame
+        self._show_login_frame()
+
+    def _show_login_frame(self):
+        if self.current_frame:
+            self.current_frame.destroy()
+
+        self.current_frame = LoginFrame(
+            master=self,
+            api_client=self.client,
+            on_login_success=self._on_login_success,
+        )
+        self.current_frame.pack(fill="both", expand=True)
+
+    def _on_login_success(
+        self,
+        user_info: Dict[str, Any],
+        org_info: Dict[str, Any],
+        tokens: Dict[str, Any],
+    ):
+        self.current_user = user_info
+        self.current_org = org_info
+
+        # Cache credentials in local storage
+        self.storage.set_metadata("cached_user_profile", json.dumps(user_info))
+        self.storage.set_metadata("cached_org_profile", json.dumps(org_info))
+        if tokens.get("accessToken"):
+            self.storage.set_metadata("access_token", tokens["accessToken"])
+
+        self._ensure_pairing_and_show_dashboard()
+
+    def _ensure_pairing_and_show_dashboard(self):
+        """Pairs agent with backend under logged-in employee credentials."""
+        assigned_email = self.current_user.get("email") if self.current_user else None
+        org_id = str(self.current_org.get("id")) if self.current_org else None
+
+        pair_res = self.client.pair_device(
+            machine_guid=self.machine_guid,
+            computer_name=self.computer_name,
+            os_platform=self.os_platform,
+            os_version=self.os_version,
+            agent_version=self.settings.agent_version,
+            organisation_id=org_id,
+            assigned_user_email=assigned_email,
+        )
+
+        if pair_res.get("success"):
+            data = pair_res.get("data", {})
+            self.device_token = data.get("deviceToken")
+            self.storage.set_metadata("device_token", self.device_token)
+            paired_org_id = data.get("organisationId")
+            paired_org_name = data.get("organisationName")
+            if paired_org_id:
+                self.storage.set_metadata("organisation_id", str(paired_org_id))
+                if self.current_org is None:
+                    self.current_org = {}
+                self.current_org["id"] = str(paired_org_id)
+                if paired_org_name:
+                    self.current_org["name"] = paired_org_name
+                self.storage.set_metadata("cached_org_profile", json.dumps(self.current_org))
+            policy_str = data.get("monitoringLevel", "level_1")
+            settings_info = data.get("settings", {})
+            self.idle_threshold = float(settings_info.get("idleThresholdSeconds", 180))
+            screenshot_interval = int(settings_info.get("screenshotIntervalSeconds", 300))
+            if isinstance(settings_info.get("shiftTimings"), dict):
+                self.shift_timings.update(settings_info["shiftTimings"])
+            level_int = 2 if policy_str == "level_2" else 1
+
+            self.monitoring_policy = MonitoringPolicy(
+                monitoring_level=level_int,
+                screenshots_enabled=(level_int == 2),
+                screenshot_interval_seconds=screenshot_interval,
+            )
+            logger.info(f"Agent successfully paired for {assigned_email}. Level: {policy_str.upper()}")
+        else:
+            logger.warning(f"Device pairing returned error: {pair_res.get('error')}")
+
+        self._show_dashboard_frame()
+
+    def _show_dashboard_frame(self):
+        if self.current_frame:
+            self.current_frame.destroy()
+
+        self.current_frame = DashboardFrame(
+            master=self,
+            api_client=self.client,
+            user_info=self.current_user or {},
+            org_info=self.current_org or {},
+            device_token=self.device_token or "",
+            monitoring_policy=self.monitoring_policy,
+            idle_threshold=self.idle_threshold,
+            shift_timings=self.shift_timings,
+            on_logout=self._on_logout,
+        )
+        self.current_frame.pack(fill="both", expand=True)
+
+    def _get_root_hwnd(self) -> Optional[int]:
+        if platform.system() != "Windows":
+            return None
+        try:
+            import ctypes
+            hwnd = self.winfo_id()
+            # GA_ROOT = 2 resolves the outer top-level Windows HWND
+            root_hwnd = ctypes.windll.user32.GetAncestor(hwnd, 2)
+            return int(root_hwnd or hwnd)
+        except Exception:
+            return None
+
+    def get_window_attention_state(self) -> tuple[bool, bool]:
+        """Returns (is_minimized, is_in_background)."""
+        is_minimized = False
+        try:
+            is_minimized = self.state() == "iconic"
+        except Exception:
+            pass
+
+        is_in_background = is_minimized
+        if platform.system() == "Windows":
+            try:
+                import ctypes
+                fg_hwnd = ctypes.windll.user32.GetForegroundWindow()
+                root_hwnd = self._get_root_hwnd()
+                if root_hwnd:
+                    is_in_background = (fg_hwnd != root_hwnd) or is_minimized
+            except Exception:
+                pass
+
+        return is_minimized, is_in_background
+
+    def set_warning_attention(self, active: bool) -> None:
+        """Prefixes title with '(!) ' and flashes taskbar when in background."""
+        try:
+            self.title(f"(!) {self._base_title}" if active else self._base_title)
+        except Exception:
+            pass
+
+        if platform.system() != "Windows":
+            return
+        try:
+            import ctypes
+            from ctypes import Structure, byref, c_uint, c_void_p, sizeof
+
+            root_hwnd = self._get_root_hwnd()
+            if not root_hwnd:
+                return
+
+            class FLASHWINFO(Structure):
+                _fields_ = [
+                    ("cbSize", c_uint),
+                    ("hwnd", c_void_p),
+                    ("dwFlags", c_uint),
+                    ("uCount", c_uint),
+                    ("dwTimeout", c_uint),
+                ]
+
+            FLASHW_STOP = 0x00000000
+            FLASHW_TRAY = 0x00000002
+            FLASHW_TIMERNOFG = 0x0000000C
+
+            if active:
+                _, is_in_background = self.get_window_attention_state()
+                if not is_in_background:
+                    return
+                flags = FLASHW_TRAY | FLASHW_TIMERNOFG
+            else:
+                flags = FLASHW_STOP
+
+            fwi = FLASHWINFO(
+                cbSize=sizeof(FLASHWINFO),
+                hwnd=root_hwnd,
+                dwFlags=flags,
+                uCount=0,
+                dwTimeout=0,
+            )
+            ctypes.windll.user32.FlashWindowEx(byref(fwi))
+        except Exception:
+            pass
+
+    def _on_logout(self):
+        """Clears cached session and displays login frame."""
+        logger.info("Logging out current user from agent.")
+        self.set_warning_attention(False)
+        self.storage.delete_metadata("cached_user_profile")
+        self.storage.delete_metadata("cached_org_profile")
+        self.storage.delete_metadata("access_token")
+        self.current_user = None
+        self.current_org = None
+        self._show_login_frame()
+
+    def _on_close(self):
+        """Gracefully terminate background workers before destroying window."""
+        self.set_warning_attention(False)
+        if isinstance(self.current_frame, DashboardFrame):
+            if self.current_frame.worker and self.current_frame.worker.is_running():
+                logger.info("Stopping active monitoring worker on window close...")
+                self.current_frame.worker.stop()
+        self.destroy()

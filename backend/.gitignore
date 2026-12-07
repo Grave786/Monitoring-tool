@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# TypeScript build output & coverage
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Runtime logs & local screenshot storage
+logs/
+*.log
+storage/
+
+# Local Spaces mirror (keep .gitkeep tracked)
+uploads/**
+!uploads/digitalocean/
+!uploads/digitalocean/screenshots/
+!uploads/digitalocean/screenshots/.gitkeep

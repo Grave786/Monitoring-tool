@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Rule>
+    <ID>expire-digitalocean-screenshots-after-7-days</ID>
+    <Filter>
+      <Prefix>uploads/digitalocean/screenshots/</Prefix>
+    </Filter>
+    <Status>Enabled</Status>
+    <Expiration>
+      <Days>7</Days>
+    </Expiration>
+  </Rule>
+</LifecycleConfiguration>
