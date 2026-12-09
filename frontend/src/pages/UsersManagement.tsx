@@ -255,7 +255,7 @@ export const UsersManagement: React.FC = () => {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto"> 
           <Dropdown
             size="sm"
             ariaLabel="Filter by role"
