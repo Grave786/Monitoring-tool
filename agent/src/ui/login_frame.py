@@ -1,6 +1,6 @@
 import customtkinter as ctk
 import threading
-from typing import Callable, Dict, Any
+from typing import Callable, Dict, Any, Optional
 from .theme import THEME, SPACING, RADIUS, TYPOGRAPHY
 from ..config.settings import APP_NAME
 from ..sync.api_client import ApiClient
