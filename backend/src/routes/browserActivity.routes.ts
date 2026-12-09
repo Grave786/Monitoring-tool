@@ -7,7 +7,7 @@ import { User } from '../models/User.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
-import { getServerNow, getIstDateString } from '../utils/istTime.js';
+import { getServerNow, getIstDateString, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
 export const browserActivityRouter = Router();
 
@@ -182,7 +182,18 @@ browserActivityRouter.post('/sync', async (req: Request, res: Response): Promise
   }
 });
 
-// GET /api/v1/browser-activity/today - Returns aggregate browser usage for today or date
+const browserQuerySchema = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  date: z.string().optional(),
+  userId: z.string().optional(),
+  category: z.string().optional(),
+  browser: z.string().optional(),
+  search: z.string().optional(),
+  limit: z.string().optional(),
+});
+
+// GET /api/v1/browser-activity/today - Returns aggregate browser usage for date range
 browserActivityRouter.get(
   '/today',
   authenticateUser,
@@ -190,16 +201,59 @@ browserActivityRouter.get(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;
-      const date = (req.query.date as string) || getIstDateString();
-      const userId = req.query.userId as string | undefined;
+      const parsedQuery = browserQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid browser filter parameters.',
+          errors: parsedQuery.error.format(),
+        });
+        return;
+      }
+
+      const { from, to, date, userId, category, browser, search } = parsedQuery.data;
+      let range;
+      try {
+        range = parseIstDateRange(from || date, to || date, 31);
+      } catch (rangeErr) {
+        res.status(400).json({
+          success: false,
+          message: (rangeErr as Error).message,
+          errorCode: 'INVALID_DATE_RANGE',
+        });
+        return;
+      }
 
       const filter: Record<string, any> = {
         organisationId: new mongoose.Types.ObjectId(orgId),
-        date,
+        date: range.from === range.to ? range.from : { $gte: range.from, $lte: range.to },
       };
 
       if (userId && mongoose.Types.ObjectId.isValid(userId)) {
         filter.userId = new mongoose.Types.ObjectId(userId);
+      }
+      if (category && category !== 'all') {
+        filter.category = category;
+      }
+      if (browser && browser !== 'all') {
+        filter.browserName = browser;
+      }
+      if (search && search.trim()) {
+        const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+        const matchingUsers = await User.find(
+          { organisationId: new mongoose.Types.ObjectId(orgId), $or: [{ name: safeRegex }, { email: safeRegex }] },
+          { _id: 1 }
+        ).lean();
+        const matchedUserIds = matchingUsers.map((u) => u._id);
+        const orClauses: Record<string, unknown>[] = [
+          { domain: safeRegex },
+          { pageTitle: safeRegex },
+          { browserName: safeRegex },
+        ];
+        if (matchedUserIds.length > 0) {
+          orClauses.push({ userId: { $in: matchedUserIds } });
+        }
+        filter.$or = orClauses;
       }
 
       const activities = await BrowserActivity.find(filter)
@@ -254,7 +308,9 @@ browserActivityRouter.get(
       res.status(200).json({
         success: true,
         data: {
-          date,
+          date: range.from === range.to ? range.from : `${range.from} to ${range.to}`,
+          from: range.from,
+          to: range.to,
           summary: {
             totalBrowserTimeSeconds,
             productiveDurationSeconds,
@@ -285,16 +341,33 @@ browserActivityRouter.get(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;
-      const date = (req.query.date as string) || getIstDateString();
-      const userId = req.query.userId as string | undefined;
-      const category = req.query.category as string | undefined;
-      const browser = req.query.browser as string | undefined;
-      const search = req.query.search as string | undefined;
-      const limit = Math.min(parseInt(req.query.limit as string) || 50, 100);
+      const parsedQuery = browserQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid browser timeline filter parameters.',
+          errors: parsedQuery.error.format(),
+        });
+        return;
+      }
+
+      const { from, to, date, userId, category, browser, search, limit: limitStr } = parsedQuery.data;
+      let range;
+      try {
+        range = parseIstDateRange(from || date, to || date, 31);
+      } catch (rangeErr) {
+        res.status(400).json({
+          success: false,
+          message: (rangeErr as Error).message,
+          errorCode: 'INVALID_DATE_RANGE',
+        });
+        return;
+      }
+      const limit = Math.min(parseInt(limitStr || '50', 10) || 50, 150);
 
       const filter: Record<string, any> = {
         organisationId: new mongoose.Types.ObjectId(orgId),
-        date,
+        date: range.from === range.to ? range.from : { $gte: range.from, $lte: range.to },
       };
 
       if (userId && mongoose.Types.ObjectId.isValid(userId)) {
@@ -306,11 +379,22 @@ browserActivityRouter.get(
       if (browser && browser !== 'all') {
         filter.browserName = browser;
       }
-      if (search) {
-        filter.$or = [
-          { domain: { $regex: search, $options: 'i' } },
-          { pageTitle: { $regex: search, $options: 'i' } },
+      if (search && search.trim()) {
+        const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+        const matchingUsers = await User.find(
+          { organisationId: new mongoose.Types.ObjectId(orgId), $or: [{ name: safeRegex }, { email: safeRegex }] },
+          { _id: 1 }
+        ).lean();
+        const matchedUserIds = matchingUsers.map((u) => u._id);
+        const orClauses: Record<string, unknown>[] = [
+          { domain: safeRegex },
+          { pageTitle: safeRegex },
+          { browserName: safeRegex },
         ];
+        if (matchedUserIds.length > 0) {
+          orClauses.push({ userId: { $in: matchedUserIds } });
+        }
+        filter.$or = orClauses;
       }
 
       const timeline = await BrowserActivity.find(filter)

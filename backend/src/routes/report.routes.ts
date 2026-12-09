@@ -10,6 +10,7 @@ import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requireRoles } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
+import { parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
 export const reportRouter = Router();
 
@@ -19,6 +20,8 @@ reportRouter.use(tenantGuard);
 reportRouter.use(requireRoles('admin', 'manager', 'hr'));
 
 const reportFilterSchema = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   userId: z.string().optional(),
@@ -29,16 +32,6 @@ const reportFilterSchema = z.object({
   limit: z.coerce.number().min(1).max(100).default(20),
 });
 
-function getDefaultDateRange(): { startDate: string; endDate: string } {
-  const end = new Date();
-  const start = new Date();
-  start.setDate(end.getDate() - 6); // past 7 days default
-  return {
-    startDate: start.toISOString().split('T')[0],
-    endDate: end.toISOString().split('T')[0],
-  };
-}
-
 // --------------------------------------------------------------------------
 // GET /api/v1/reports/summary
 // Returns high-level workforce metrics, category distributions & daily trends
@@ -46,11 +39,30 @@ function getDefaultDateRange(): { startDate: string; endDate: string } {
 reportRouter.get('/summary', async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = new mongoose.Types.ObjectId(req.organisationId!);
-    const defaults = getDefaultDateRange();
-    const startDate = (req.query.startDate as string) || defaults.startDate;
-    const endDate = (req.query.endDate as string) || defaults.endDate;
-    const userIdFilter = req.query.userId as string | undefined;
-    const departmentFilter = req.query.department as string | undefined;
+    const parsedQuery = reportFilterSchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid report filter parameters.',
+        errors: parsedQuery.error.format(),
+      });
+      return;
+    }
+
+    const { from, to, startDate: startQ, endDate: endQ, userId: userIdFilter, department: departmentFilter, search } = parsedQuery.data;
+    let range;
+    try {
+      range = parseIstDateRange(from || startQ, to || endQ, 31);
+    } catch (rangeErr) {
+      res.status(400).json({
+        success: false,
+        message: (rangeErr as Error).message,
+        errorCode: 'INVALID_DATE_RANGE',
+      });
+      return;
+    }
+    const startDate = range.from;
+    const endDate = range.to;
 
     // 1. Resolve relevant user IDs within organization
     const userQuery: any = { organisationId: orgId };
@@ -59,6 +71,14 @@ reportRouter.get('/summary', async (req: Request, res: Response): Promise<void> 
     }
     if (userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)) {
       userQuery._id = new mongoose.Types.ObjectId(userIdFilter);
+    }
+    if (search && search.trim()) {
+      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+      userQuery.$or = [
+        { name: safeRegex },
+        { email: safeRegex },
+        { designation: safeRegex },
+      ];
     }
     const matchingUsers = await User.find(userQuery, { _id: 1, name: 1, department: 1 }).lean();
     const targetUserIds = matchingUsers.map((u) => u._id);
@@ -308,17 +328,36 @@ reportRouter.get('/summary', async (req: Request, res: Response): Promise<void> 
 reportRouter.get('/employees', async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = new mongoose.Types.ObjectId(req.organisationId!);
-    const defaults = getDefaultDateRange();
-    const startDate = (req.query.startDate as string) || defaults.startDate;
-    const endDate = (req.query.endDate as string) || defaults.endDate;
-    const departmentFilter = req.query.department as string | undefined;
-    const roleFilter = req.query.role as string | undefined;
-    const search = req.query.search as string | undefined;
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const parsedQuery = reportFilterSchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid employee report filter parameters.',
+        errors: parsedQuery.error.format(),
+      });
+      return;
+    }
+
+    const { from, to, startDate: startQ, endDate: endQ, userId: userIdFilter, department: departmentFilter, role: roleFilter, search, page, limit } = parsedQuery.data;
+    let range;
+    try {
+      range = parseIstDateRange(from || startQ, to || endQ, 31);
+    } catch (rangeErr) {
+      res.status(400).json({
+        success: false,
+        message: (rangeErr as Error).message,
+        errorCode: 'INVALID_DATE_RANGE',
+      });
+      return;
+    }
+    const startDate = range.from;
+    const endDate = range.to;
 
     // 1. Build User Filter
     const userFilter: any = { organisationId: orgId };
+    if (userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)) {
+      userFilter._id = new mongoose.Types.ObjectId(userIdFilter);
+    }
     if (departmentFilter && departmentFilter !== 'all') {
       userFilter.department = departmentFilter;
     }
@@ -326,10 +365,11 @@ reportRouter.get('/employees', async (req: Request, res: Response): Promise<void
       userFilter.role = roleFilter;
     }
     if (search && search.trim()) {
+      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
       userFilter.$or = [
-        { name: { $regex: search.trim(), $options: 'i' } },
-        { email: { $regex: search.trim(), $options: 'i' } },
-        { designation: { $regex: search.trim(), $options: 'i' } },
+        { name: safeRegex },
+        { email: safeRegex },
+        { designation: safeRegex },
       ];
     }
 
@@ -454,16 +494,44 @@ reportRouter.get('/employees', async (req: Request, res: Response): Promise<void
 reportRouter.get('/export/csv', async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = new mongoose.Types.ObjectId(req.organisationId!);
-    const defaults = getDefaultDateRange();
     const type = (req.query.type as string) || 'timesheets';
-    const startDate = (req.query.startDate as string) || defaults.startDate;
-    const endDate = (req.query.endDate as string) || defaults.endDate;
+    const from = req.query.from as string | undefined;
+    const to = req.query.to as string | undefined;
+    const startQ = req.query.startDate as string | undefined;
+    const endQ = req.query.endDate as string | undefined;
+    const userIdFilter = req.query.userId as string | undefined;
     const departmentFilter = req.query.department as string | undefined;
+    const search = req.query.search as string | undefined;
+
+    let range;
+    try {
+      range = parseIstDateRange(from || startQ, to || endQ, 31);
+    } catch (rangeErr) {
+      res.status(400).json({
+        success: false,
+        message: (rangeErr as Error).message,
+        errorCode: 'INVALID_DATE_RANGE',
+      });
+      return;
+    }
+    const startDate = range.from;
+    const endDate = range.to;
 
     // Resolve matching users
     const userQuery: any = { organisationId: orgId };
+    if (userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)) {
+      userQuery._id = new mongoose.Types.ObjectId(userIdFilter);
+    }
     if (departmentFilter && departmentFilter !== 'all') {
       userQuery.department = departmentFilter;
+    }
+    if (search && search.trim()) {
+      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+      userQuery.$or = [
+        { name: safeRegex },
+        { email: safeRegex },
+        { designation: safeRegex },
+      ];
     }
     const matchingUsers = await User.find(userQuery).lean();
     const userMap = new Map<string, any>();
@@ -471,7 +539,7 @@ reportRouter.get('/export/csv', async (req: Request, res: Response): Promise<voi
     const targetUserIds = matchingUsers.map((u) => u._id);
 
     let csvContent = '\uFEFF'; // UTF-8 BOM for Microsoft Excel compatibility
-    let filename = `workforce-report-${type}-${startDate}-to-${endDate}.csv`;
+    let filename = `${type}_${startDate}_to_${endDate}.csv`;
 
     const escapeCsv = (str: any): string => {
       if (str === null || str === undefined) return '""';

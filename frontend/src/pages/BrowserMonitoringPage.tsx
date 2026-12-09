@@ -1,18 +1,30 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   fetchTodayBrowserActivity,
   fetchBrowserActivityTimeline,
-  fetchUsersList,
   BrowserDomainItem,
   User,
 } from '../services/api';
+import {
+  FilterResetButton,
+  TableSearchInput,
+  FilterErrorBanner,
+  getDaysInRange,
+  useDebouncedValue,
+  useSharedFilters,
+} from '../components/common/FilterBar';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import { EmployeeSelect } from '../components/common/EmployeeSelect';
+import { Dropdown } from '../components/common/Dropdown';
+import { useEmployees } from '../components/common/useEmployees';
 import {
   Globe,
   Compass,
   Clock,
   TrendingUp,
-  Search,
   CheckCircle2,
   AlertTriangle,
   RefreshCw,
@@ -20,7 +32,6 @@ import {
   ShieldCheck,
   Chrome,
   Layers,
-  Users,
   Copy,
   Download,
   Printer,
@@ -31,37 +42,75 @@ import {
 } from 'lucide-react';
 
 export const BrowserMonitoringPage: React.FC = () => {
+  const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [activeTab, setActiveTab] = useState<'timeline' | 'domains'>('timeline');
-  const [search, setSearch] = useState('');
-  const [selectedUserId, setSelectedUserId] = useState<string>('');
-  const [selectedBrowser, setSelectedBrowser] = useState('all');
-  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [selectedBrowser, setSelectedBrowser] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [search, setSearch] = useState<string>('');
   const [copyFeedback, setCopyFeedback] = useState(false);
 
-  // Fetch employees list for filtering
-  const { data: users = [] } = useQuery({
-    queryKey: ['users-filter-list'],
-    queryFn: () => fetchUsersList(),
-  });
+  const selectedUserId = sharedFilters.userId;
+  const debouncedSearch = useDebouncedValue(search, 400);
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    getDaysInRange(sharedFilters.from, sharedFilters.to) <= 31;
 
-  const { data: analytics, refetch: refetchAnalytics, isFetching } = useQuery({
-    queryKey: ['browser-activity-today', selectedUserId],
-    queryFn: () => fetchTodayBrowserActivity(undefined, selectedUserId || undefined),
-    refetchInterval: 8000,
-  });
+  const handleResetAll = () => {
+    resetSharedFilters();
+    setSelectedBrowser('all');
+    setSelectedCategory('all');
+    setSearch('');
+  };
 
-  const { data: timeline = [], refetch: refetchTimeline } = useQuery({
-    queryKey: ['browser-activity-timeline', selectedCategory, selectedBrowser, selectedUserId, search],
+  // Shared employees list
+  const { employees: users } = useEmployees();
+
+  const {
+    data: analytics,
+    refetch: refetchAnalytics,
+    isFetching: analyticsFetching,
+    error: analyticsError,
+  } = useQuery({
+    queryKey: ['browser-activity-today', sharedFilters.from, sharedFilters.to, selectedUserId, selectedCategory, selectedBrowser, debouncedSearch],
     queryFn: () =>
-      fetchBrowserActivityTimeline({
+      fetchTodayBrowserActivity({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
         userId: selectedUserId || undefined,
         category: selectedCategory === 'all' ? undefined : selectedCategory,
         browser: selectedBrowser === 'all' ? undefined : selectedBrowser,
-        search: search || undefined,
-        limit: 150,
+        search: debouncedSearch || undefined,
       }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
     refetchInterval: 8000,
   });
+
+  const {
+    data: timeline = [],
+    refetch: refetchTimeline,
+    isFetching: timelineFetching,
+    error: timelineError,
+  } = useQuery({
+    queryKey: ['browser-activity-timeline', sharedFilters.from, sharedFilters.to, selectedCategory, selectedBrowser, selectedUserId, debouncedSearch],
+    queryFn: () =>
+      fetchBrowserActivityTimeline({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: selectedUserId || undefined,
+        category: selectedCategory === 'all' ? undefined : selectedCategory,
+        browser: selectedBrowser === 'all' ? undefined : selectedBrowser,
+        search: debouncedSearch || undefined,
+        limit: 150,
+      }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
+    refetchInterval: 8000,
+  });
+
+  const isFetching = analyticsFetching || timelineFetching;
+  const queryError = analyticsError || timelineError;
 
   const handleRefresh = () => {
     refetchAnalytics();
@@ -142,45 +191,38 @@ export const BrowserMonitoringPage: React.FC = () => {
     );
   };
 
-  // Filter top domains
-  const filteredDomains = topDomains.filter((item: BrowserDomainItem) => {
-    const matchesSearch =
-      !search ||
-      item.domain.toLowerCase().includes(search.toLowerCase()) ||
-      item.pageTitle.toLowerCase().includes(search.toLowerCase()) ||
-      (item.userId?.name && item.userId.name.toLowerCase().includes(search.toLowerCase()));
-    const matchesBrowser = selectedBrowser === 'all' || item.browserName === selectedBrowser;
-    const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
-    return matchesSearch && matchesBrowser && matchesCategory;
-  });
+  // Top domains already filtered on server
+  const filteredDomains = topDomains;
 
   // Export handlers
   const handleCopy = () => {
+    const meta = `Date Range: ${sharedFilters.from} to ${sharedFilters.to}\n`;
     const header = 'SR. NO.\tNAME\tDOMAIN\tTIME STAMP\tEMPLOYEE\tBROWSER\tCATEGORY\tDURATION\n';
-    const rows = timeline
+    const rows = (activeTab === 'timeline' ? timeline : filteredDomains)
       .map(
         (item, idx) =>
           `${idx + 1}\t${item.domain} - ${item.pageTitle}\t${item.domain}\t${formatTimestamp(
             item.lastActiveAt
-          )}\t${item.userId?.name || 'Vishesh Sharma'}\t${item.browserName}\t${item.category}\t${formatSeconds(
+          )}\t${item.userId?.name || 'Unknown'}\t${item.browserName}\t${item.category}\t${formatSeconds(
             item.activeDurationSeconds
           )}`
       )
       .join('\n');
 
-    navigator.clipboard.writeText(header + rows);
+    navigator.clipboard.writeText(meta + header + rows);
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
   };
 
   const handleExportCSV = () => {
     const header = 'SR. NO.,NAME,DOMAIN,TIME STAMP,EMPLOYEE,BROWSER,CATEGORY,DURATION_SECONDS,PRODUCTIVE\n';
-    const rows = timeline
+    const exportRows = activeTab === 'timeline' ? timeline : filteredDomains;
+    const rows = exportRows
       .map(
         (item, idx) =>
           `"${idx + 1}","${(item.pageTitle || item.domain).replace(/"/g, '""')}","${item.domain}","${formatTimestamp(
             item.lastActiveAt
-          )}","${(item.userId?.name || 'Vishesh Sharma').replace(/"/g, '""')}","${item.browserName}","${item.category}","${item.activeDurationSeconds}","${item.isProductive}"`
+          )}","${(item.userId?.name || 'Unknown').replace(/"/g, '""')}","${item.browserName}","${item.category}","${item.activeDurationSeconds}","${item.isProductive}"`
       )
       .join('\n');
 
@@ -188,7 +230,7 @@ export const BrowserMonitoringPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `browser_web_logs_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `browser_activity_${sharedFilters.from}_to_${sharedFilters.to}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -202,79 +244,62 @@ export const BrowserMonitoringPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header and Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-gradient-to-tr from-sky-600/30 to-blue-500/20 border border-sky-500/30 text-sky-400">
-                <Globe className="w-6 h-6" />
-              </span>
-              Web Browser Activity Logs
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-              Chrome & Edge
-            </span>
-          </div>
-          <p className="text-sm text-slate-400 mt-1">
-            Real-time active tab, domain, and employee-wise web browsing telemetry with privacy safeguards.
-          </p>
-        </div>
+      {/* Page Header */}
+      <PageHeader
+        icon={<Globe className="w-6 h-6" />}
+        iconContainerClassName="bg-gradient-to-tr from-sky-600/30 to-blue-500/20 border-sky-500/30 text-sky-400"
+        title="Web Browser Activity Logs"
+        description="Real-time active tab, domain, and employee-wise web browsing telemetry with privacy safeguards."
+        badge={
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20 flex items-center gap-1 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+            Chrome & Edge
+          </span>
+        }
+      />
 
-        {/* Global Toolbar & Employee Filter */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Employee Wise Filter Dropdown */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg">
-            <Users className="w-4 h-4 text-sky-400 shrink-0" />
-            <span className="text-xs font-medium text-slate-400">Employee:</span>
-            <select
-              value={selectedUserId}
-              onChange={(e) => setSelectedUserId(e.target.value)}
-              className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer"
+      {/* Filter Toolbar */}
+      <FilterToolbar
+        actions={
+          <>
+            <FilterResetButton onReset={handleResetAll} />
+
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={isFetching}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors shadow-sm disabled:opacity-50"
             >
-              <option value="" className="bg-slate-900 text-slate-300">
-                All Employees ({users.length})
-              </option>
-              {users.map((u: User) => {
-                const uid = u._id || u.id || '';
-                return (
-                  <option key={uid} value={uid} className="bg-slate-900 text-white">
-                    {u.name} ({u.email})
-                  </option>
-                );
-              })}
-            </select>
-            {selectedUserId && (
-              <button
-                onClick={() => setSelectedUserId('')}
-                className="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800"
-                title="Clear employee filter"
-              >
-                Clear
-              </button>
-            )}
-          </div>
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-sky-400' : ''}`} />
+              Refresh
+            </button>
 
-          <button
-            onClick={handleRefresh}
-            disabled={isFetching}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors shadow-sm disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-sky-400' : ''}`} />
-            Refresh
-          </button>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/50 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Data
+            </button>
+          </>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          onChange={({ from, to, preset }) =>
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }))
+          }
+        />
+        <EmployeeSelect
+          value={selectedUserId}
+          onChange={(userId) => setSharedFilters((prev) => ({ ...prev, userId }))}
+        />
+      </FilterToolbar>
 
-          {/* Export Data Button (Matching screenshot) */}
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/50 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Data
-          </button>
-        </div>
-      </div>
+      <FilterErrorBanner error={queryError} onRetry={handleRefresh} />
 
       {/* Employee Active Filter Indicator */}
       {selectedUser && (
@@ -291,7 +316,7 @@ export const BrowserMonitoringPage: React.FC = () => {
             )}
           </div>
           <button
-            onClick={() => setSelectedUserId('')}
+            onClick={() => setSharedFilters((prev) => ({ ...prev, userId: '' }))}
             className="text-xs text-sky-400 hover:text-sky-200 underline"
           >
             Show All Employees
@@ -597,31 +622,44 @@ export const BrowserMonitoringPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Toolbar: Browser filter & Search Input matching Screenshot */}
-          <div className="flex items-center gap-3">
-            <select
+          <div className="flex flex-wrap items-center gap-2">
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by browser"
               value={selectedBrowser}
-              onChange={(e) => setSelectedBrowser(e.target.value)}
-              className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-800 text-slate-300 text-xs focus:outline-none focus:border-sky-500"
-            >
-              <option value="all">All Browsers</option>
-              <option value="Google Chrome">Google Chrome</option>
-              <option value="Microsoft Edge">Microsoft Edge</option>
-            </select>
+              onChange={setSelectedBrowser}
+              minMenuWidth={165}
+              options={[
+                { value: 'all', label: 'All Browsers' },
+                { value: 'Google Chrome', label: 'Google Chrome' },
+                { value: 'Microsoft Edge', label: 'Microsoft Edge' },
+                { value: 'Mozilla Firefox', label: 'Mozilla Firefox' },
+                { value: 'Brave', label: 'Brave' },
+              ]}
+            />
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400 font-medium">Search:</span>
-              <div className="relative w-56">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
-                <input
-                  type="text"
-                  placeholder="Search name, domain, user..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                />
-              </div>
-            </div>
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by category"
+              value={selectedCategory}
+              onChange={setSelectedCategory}
+              minMenuWidth={165}
+              options={[
+                { value: 'all', label: 'All Categories' },
+                { value: 'productivity', label: 'Productivity' },
+                { value: 'communication', label: 'Communication' },
+                { value: 'browsing', label: 'Browsing' },
+                { value: 'entertainment', label: 'Entertainment' },
+                { value: 'utilities', label: 'Utilities' },
+                { value: 'other', label: 'Other' },
+              ]}
+            />
+
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search employee, domain, or title..."
+            />
           </div>
         </div>
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   fetchSystemEvents,
   fetchSystemEventStats,
@@ -7,6 +7,20 @@ import {
   SystemEventItem,
   ComputerDevice,
 } from '../services/api';
+import {
+  FilterResetButton,
+  TableSearchInput,
+  FilterEmptyState,
+  FilterErrorBanner,
+  getDaysInRange,
+  useDebouncedValue,
+  useSharedFilters,
+} from '../components/common/FilterBar';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import { EmployeeSelect } from '../components/common/EmployeeSelect';
+import { Dropdown } from '../components/common/Dropdown';
 import {
   Cpu,
   Battery,
@@ -24,11 +38,34 @@ import {
 } from 'lucide-react';
 
 export const SystemMonitoringPage: React.FC = () => {
-  const [eventTypeFilter, setEventTypeFilter] = useState('');
+  const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
+  const [eventType, setEventType] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
+  const debouncedSearch = useDebouncedValue(search, 400);
 
-  const { data: stats, refetch: refetchStats } = useQuery({
-    queryKey: ['system-event-stats'],
-    queryFn: fetchSystemEventStats,
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    getDaysInRange(sharedFilters.from, sharedFilters.to) <= 31;
+
+  const handleResetAll = () => {
+    resetSharedFilters();
+    setEventType('');
+    setSearch('');
+  };
+
+  const { data: stats, refetch: refetchStats, error: statsError } = useQuery({
+    queryKey: ['system-event-stats', sharedFilters.from, sharedFilters.to, sharedFilters.userId, eventType, debouncedSearch],
+    queryFn: () =>
+      fetchSystemEventStats({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: sharedFilters.userId || undefined,
+        eventType: eventType || undefined,
+        search: debouncedSearch || undefined,
+      }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
     refetchInterval: 8000,
   });
 
@@ -38,11 +75,23 @@ export const SystemMonitoringPage: React.FC = () => {
     refetchInterval: 8000,
   });
 
-  const { data: events = [], isLoading: eventsLoading, refetch: refetchEvents, isFetching } = useQuery({
-    queryKey: ['system-events', eventTypeFilter],
-    queryFn: () => fetchSystemEvents({ eventType: eventTypeFilter || undefined, limit: 50 }),
+  const { data: events = [], isLoading: eventsLoading, refetch: refetchEvents, isFetching, error: eventsError } = useQuery({
+    queryKey: ['system-events', sharedFilters.from, sharedFilters.to, sharedFilters.userId, eventType, debouncedSearch],
+    queryFn: () =>
+      fetchSystemEvents({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: sharedFilters.userId || undefined,
+        eventType: eventType || undefined,
+        search: debouncedSearch || undefined,
+        limit: 100,
+      }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
     refetchInterval: 8000,
   });
+
+  const queryError = statsError || eventsError;
 
   const handleRefreshAll = () => {
     refetchStats();
@@ -119,26 +168,45 @@ export const SystemMonitoringPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-            <Cpu className="w-5 h-5 text-brand-400" />
-            System & Hardware Power Monitor
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Real-time lock/unlock detection, sleep/wake telemetry, battery charging states, and boot logs.
-          </p>
-        </div>
+      <PageHeader
+        icon={<Cpu className="w-6 h-6" />}
+        title="System & Hardware Power Monitor"
+        description="Real-time lock/unlock detection, sleep/wake telemetry, battery charging states, and boot logs."
+      />
 
-        <button
-          onClick={handleRefreshAll}
-          disabled={isFetching}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white hover:bg-slate-700 transition disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
-          {isFetching ? 'Refreshing...' : 'Refresh Hardware Telemetry'}
-        </button>
-      </div>
+      {/* Filter Toolbar */}
+      <FilterToolbar
+        actions={
+          <>
+            <FilterResetButton onReset={handleResetAll} />
+
+            <button
+              type="button"
+              onClick={handleRefreshAll}
+              disabled={isFetching}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-xs font-medium text-slate-300 hover:text-white transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
+              {isFetching ? 'Refreshing...' : 'Refresh Telemetry'}
+            </button>
+          </>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          onChange={({ from, to, preset }) =>
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }))
+          }
+        />
+        <EmployeeSelect
+          value={sharedFilters.userId}
+          onChange={(userId) => setSharedFilters((prev) => ({ ...prev, userId }))}
+        />
+      </FilterToolbar>
+
+      <FilterErrorBanner error={queryError} onRetry={handleRefreshAll} />
 
       {/* Overview Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -361,32 +429,40 @@ export const SystemMonitoringPage: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
             <Activity className="w-4 h-4 text-brand-400" />
-            System Lifecycle & Power Event Audit Trail
+            System Lifecycle & Power Event Audit Trail ({events.length})
           </h3>
-
-          <div className="flex items-center gap-2">
-            <select
-              value={eventTypeFilter}
-              onChange={(e) => setEventTypeFilter(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
-            >
-              <option value="">All Event Types</option>
-              <option value="startup">Startup</option>
-              <option value="shutdown">Shutdown</option>
-              <option value="lock">Lock</option>
-              <option value="unlock">Unlock</option>
-              <option value="sleep">Sleep</option>
-              <option value="wake">Wake</option>
-              <option value="power_plugged">AC Power Connected</option>
-              <option value="power_unplugged">Switched to Battery</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by event type"
+              value={eventType}
+              onChange={setEventType}
+              minMenuWidth={185}
+              options={[
+                { value: '', label: 'All Event Types' },
+                { value: 'lock', label: 'Lock' },
+                { value: 'unlock', label: 'Unlock' },
+                { value: 'power', label: 'Power (All)' },
+                { value: 'startup', label: 'Startup' },
+                { value: 'shutdown', label: 'Shutdown' },
+                { value: 'sleep', label: 'Sleep' },
+                { value: 'wake', label: 'Wake' },
+                { value: 'power_plugged', label: 'AC Power Connected' },
+                { value: 'power_unplugged', label: 'Switched to Battery' },
+              ]}
+            />
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search employee, event type, or details..."
+            />
           </div>
         </div>
 
         {eventsLoading ? (
           <div className="p-8 text-center text-xs text-slate-400">Loading system event audit logs...</div>
         ) : events.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400">No system events logged matching filter.</div>
+          <FilterEmptyState onReset={handleResetAll} />
         ) : (
           <div className="space-y-2">
             {events.map((evt: SystemEventItem) => {

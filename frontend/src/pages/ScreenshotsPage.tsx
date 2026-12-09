@@ -1,19 +1,31 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
   fetchScreenshots,
-  fetchUsersList,
   deleteScreenshot,
   getScreenshotImageUrl,
   ScreenshotItem,
   User,
 } from '../services/api';
 import {
+  FilterResetButton,
+  TableSearchInput,
+  FilterEmptyState,
+  FilterErrorBanner,
+  getIstTodayStr,
+  shiftIstDate,
+  getDaysInRange,
+  useDebouncedValue,
+  useSharedFilters,
+} from '../components/common/FilterBar';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import { EmployeeSelect } from '../components/common/EmployeeSelect';
+import { useEmployees } from '../components/common/useEmployees';
+import {
   Camera,
-  Search,
   RefreshCw,
-  Users,
-  Calendar,
   Eye,
   Trash2,
   X,
@@ -28,30 +40,43 @@ import {
 
 export const ScreenshotsPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const [selectedUserId, setSelectedUserId] = useState<string>('');
-  const [search, setSearch] = useState('');
-  const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
+  const [search, setSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [activeModalItem, setActiveModalItem] = useState<ScreenshotItem | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'filmstrip'>('grid');
 
-  // Fetch employees list
-  const { data: users = [] } = useQuery({
-    queryKey: ['users-filter-list'],
-    queryFn: () => fetchUsersList(),
-  });
+  const selectedUserId = sharedFilters.userId;
+  const debouncedSearch = useDebouncedValue(search, 400);
+  const rangeDays = getDaysInRange(sharedFilters.from, sharedFilters.to);
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    rangeDays <= 7;
+
+  const handleResetAll = () => {
+    resetSharedFilters();
+    setSearch('');
+    setPage(1);
+  };
+
+  // Shared employees list
+  const { employees: users } = useEmployees();
 
   // Fetch screenshots
-  const { data: screenshotData, refetch, isFetching } = useQuery({
-    queryKey: ['screenshots', selectedUserId, date, search, page],
+  const { data: screenshotData, isLoading, refetch, isFetching, error } = useQuery({
+    queryKey: ['screenshots', selectedUserId, sharedFilters.from, sharedFilters.to, debouncedSearch, page],
     queryFn: () =>
       fetchScreenshots({
         userId: selectedUserId || undefined,
-        date: date || undefined,
-        search: search || undefined,
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        search: debouncedSearch || undefined,
         page,
         limit: 24,
       }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
     refetchInterval: 10000,
   });
 
@@ -103,103 +128,76 @@ export const ScreenshotsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-gradient-to-tr from-cyan-600/30 to-blue-500/20 border border-cyan-500/30 text-cyan-400">
-                <Camera className="w-6 h-6" />
-              </span>
-              Screenshots & Visual Activity
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-              Level 2 Monitoring
-            </span>
-          </div>
-          <p className="text-sm text-slate-400 mt-1">
-            Automated visual captures with local WebP compression (REQ-009) and isolated tenant storage (REQ-034).
-          </p>
-        </div>
+      {/* Page Header */}
+      <PageHeader
+        icon={<Camera className="w-6 h-6" />}
+        iconContainerClassName="bg-gradient-to-tr from-cyan-600/30 to-blue-500/20 border-cyan-500/30 text-cyan-400"
+        title="Screenshots & Visual Activity"
+        description="Automated visual captures with local WebP compression (REQ-009). Screenshots are kept for 7 days."
+        badge={
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 flex items-center gap-1 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+            Level 2 Monitoring
+          </span>
+        }
+      />
 
-        {/* Global Toolbar */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Employee Wise Filter Dropdown */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg">
-            <Users className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span className="text-xs font-medium text-slate-400">Employee:</span>
-            <select
-              value={selectedUserId}
-              onChange={(e) => {
-                setSelectedUserId(e.target.value);
-                setPage(1);
-              }}
-              className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer"
+      {/* Filter Toolbar */}
+      <FilterToolbar
+        actions={
+          <>
+            <FilterResetButton onReset={handleResetAll} />
+
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors shadow-sm disabled:opacity-50"
             >
-              <option value="" className="bg-slate-900 text-slate-300">
-                All Employees ({users.length})
-              </option>
-              {users.map((u: User) => {
-                const uid = u._id || u.id || '';
-                return (
-                  <option key={uid} value={uid} className="bg-slate-900 text-white">
-                    {u.name} ({u.email})
-                  </option>
-                );
-              })}
-            </select>
-            {selectedUserId && (
-              <button
-                onClick={() => setSelectedUserId('')}
-                className="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800"
-                title="Clear employee filter"
-              >
-                Clear
-              </button>
-            )}
-          </div>
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-cyan-400' : ''}`} />
+              Refresh
+            </button>
+          </>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          maxRangeDays={7}
+          rangeHint="Screenshots are kept for 7 days"
+          onChange={({ from, to, preset }) => {
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }));
+            setPage(1);
+          }}
+        />
+        <EmployeeSelect
+          value={selectedUserId}
+          onChange={(userId) => {
+            setSharedFilters((prev) => ({ ...prev, userId }));
+            setPage(1);
+          }}
+        />
+      </FilterToolbar>
 
-          {/* Date Picker */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => {
-                setDate(e.target.value);
-                setPage(1);
-              }}
-              className="bg-transparent text-xs text-white focus:outline-none cursor-pointer"
-            />
-            {date ? (
-              <button
-                onClick={() => {
-                  setDate('');
-                  setPage(1);
-                }}
-                className="text-[10px] text-cyan-400 hover:text-cyan-300 font-medium px-1.5 py-0.5 rounded bg-slate-800 transition"
-                title="View screenshots from all dates"
-              >
-                All Dates
-              </button>
-            ) : (
-              <span className="text-[10px] text-emerald-400 font-medium bg-emerald-950/60 border border-emerald-800/40 px-1.5 py-0.5 rounded">
-                All Dates
-              </span>
-            )}
-          </div>
-
+      {rangeDays > 7 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+          <span>Screenshots are kept for 7 days. Please select a range of up to 7 days.</span>
           <button
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors shadow-sm disabled:opacity-50"
+            type="button"
+            onClick={() => {
+              const t = getIstTodayStr();
+              setSharedFilters((prev) => ({ ...prev, from: shiftIstDate(t, -6), to: t, preset: 'last7' }));
+              setPage(1);
+            }}
+            className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-medium text-white hover:bg-slate-800"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-cyan-400' : ''}`} />
-            Refresh
+            Switch to Last 7 days
           </button>
         </div>
-      </div>
+      )}
+
+      <FilterErrorBanner error={error} onRetry={() => refetch()} />
 
       {/* KPI & Storage Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -244,7 +242,7 @@ export const ScreenshotsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
+      {/* Filter and View Mode Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
         <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 rounded-xl border border-slate-800">
           <button
@@ -269,42 +267,33 @@ export const ScreenshotsPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="relative flex-1 sm:w-64">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-          <input
-            type="text"
-            placeholder="Search window title or process..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-500"
-          />
-        </div>
+        <TableSearchInput
+          value={search}
+          onChange={(s) => {
+            setSearch(s);
+            setPage(1);
+          }}
+          placeholder="Search employee, app, or window title..."
+          className="w-full sm:w-72"
+        />
       </div>
 
       {/* Screenshots Main Gallery */}
-      {screenshots.length === 0 ? (
-        <div className="p-16 rounded-2xl bg-slate-900/40 border border-slate-800/80 text-center">
-          <Camera className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-          <h3 className="text-sm font-semibold text-white">No Screenshots Found</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            {selectedUser
-              ? `No visual captures for ${selectedUser.name}${date ? ` on ${date}` : ''}. Verify their assigned device has Monitoring Level 2 enabled.`
-              : `No visual captures recorded${date ? ` for ${date}` : ''}. Ensure devices are paired and set to Monitoring Level 2.`}
-          </p>
-          {date && (
-            <button
-              onClick={() => {
-                setDate('');
-                setPage(1);
-              }}
-              className="mt-4 px-3.5 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold hover:bg-cyan-500/30 transition shadow-sm"
-            >
-              View All Historical Captures
-            </button>
-          )}
+      {isLoading ? (
+        <div className="p-16 rounded-2xl bg-slate-900/40 border border-slate-800/80 text-center text-xs text-slate-400">
+          Loading screenshots...
+        </div>
+      ) : screenshots.length === 0 ? (
+        <div className="p-10 rounded-2xl bg-slate-900/40 border border-slate-800/80 text-center">
+          <Camera className="w-12 h-12 text-slate-600 mx-auto mb-2" />
+          <FilterEmptyState
+            onReset={handleResetAll}
+            message={
+              selectedUser
+                ? `No records for the selected filters (${selectedUser.name}).`
+                : 'No records for the selected filters'
+            }
+          />
         </div>
       ) : viewMode === 'grid' ? (
         /* Visual Cards Grid View */

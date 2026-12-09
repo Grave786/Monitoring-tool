@@ -8,7 +8,9 @@ from .idle_warning import IdleWarningPopup
 from .modal_utils import configure_centered_modal
 from ..sync.api_client import ApiClient
 from ..config.policy import MonitoringPolicy
+from ..config.settings import APP_NAME
 from ..ui.monitor_worker import MonitorWorker
+from ..system import autostart
 from ..utils.logger import setup_logger
 
 logger = setup_logger("DashboardFrame")
@@ -95,7 +97,7 @@ class DashboardFrame(ctk.CTkFrame):
 
         brand_logo = ctk.CTkLabel(
             brand_frame,
-            text="⚡ WORKFORCE IQ",
+            text=f"⚡ {APP_NAME.upper()}",
             font=ctk.CTkFont(family=TYPOGRAPHY["family"], size=14, weight="bold"),
             text_color=THEME["blue"],
         )
@@ -429,6 +431,31 @@ class DashboardFrame(ctk.CTkFrame):
             text_color=THEME["text_muted"],
         )
         self.footer_label.pack(side="left", padx=SPACING["lg"], pady=SPACING["xs"])
+
+        self.autostart_var = ctk.BooleanVar(value=autostart.is_enabled())
+        self.autostart_switch = ctk.CTkSwitch(
+            footer_strip,
+            text="Start with Windows",
+            variable=self.autostart_var,
+            command=self._on_toggle_autostart,
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["text_secondary"],
+            switch_width=34,
+            switch_height=18,
+            cursor="hand2",
+        )
+        self.autostart_switch.pack(side="right", padx=SPACING["lg"], pady=SPACING["xs"])
+
+    def _on_toggle_autostart(self):
+        desired = bool(self.autostart_var.get())
+        ok = autostart.enable() if desired else autostart.disable()
+        if not ok:
+            self.autostart_var.set(autostart.is_enabled())
+            self._show_feedback(
+                "Could not update Windows auto-start (only available in the packaged Windows .exe).",
+                kind="error",
+                auto_hide_ms=5000,
+            )
 
     def _show_feedback(self, message: str, kind: str = "error", show_retry: bool = False, auto_hide_ms: int = 0):
         if self._destroyed:
@@ -873,7 +900,7 @@ class DashboardFrame(ctk.CTkFrame):
                 import ctypes
                 # MB_OK (0x0) | MB_ICONWARNING (0x30) | MB_TOPMOST (0x40000) | MB_SYSTEMMODAL (0x1000)
                 flags = 0x00000000 | 0x00000030 | 0x00040000 | 0x00001000
-                ctypes.windll.user32.MessageBoxW(0, msg, "WorkforceIQ - Inactivity Warning", flags)
+                ctypes.windll.user32.MessageBoxW(0, msg, f"{APP_NAME} - Inactivity Warning", flags)
             except Exception:
                 pass
 

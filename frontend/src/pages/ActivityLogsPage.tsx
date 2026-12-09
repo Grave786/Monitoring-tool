@@ -1,19 +1,32 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   fetchTodayAppActivity,
   fetchAppActivityTimeline,
-  fetchUsersList,
   TopApplicationItem,
   AppActivityTimelineItem,
   User,
 } from '../services/api';
 import {
+  FilterResetButton,
+  TableSearchInput,
+  FilterEmptyState,
+  FilterErrorBanner,
+  getDaysInRange,
+  useDebouncedValue,
+  useSharedFilters,
+} from '../components/common/FilterBar';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import { EmployeeSelect } from '../components/common/EmployeeSelect';
+import { Dropdown } from '../components/common/Dropdown';
+import { useEmployees } from '../components/common/useEmployees';
+import {
   Activity,
   AppWindow,
   Clock,
   TrendingUp,
-  Search,
   CheckCircle2,
   AlertTriangle,
   Code2,
@@ -23,7 +36,6 @@ import {
   Film,
   Wrench,
   RefreshCw,
-  Users,
   Copy,
   Download,
   Printer,
@@ -33,34 +45,75 @@ import {
 } from 'lucide-react';
 
 export const ActivityLogsPage: React.FC = () => {
-  const [search, setSearch] = useState('');
-  const [selectedUserId, setSelectedUserId] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState('');
+  const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [isProductive, setIsProductive] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [copyFeedback, setCopyFeedback] = useState(false);
 
-  // Fetch employees list for filtering
-  const { data: users = [] } = useQuery({
-    queryKey: ['users-filter-list'],
-    queryFn: () => fetchUsersList(),
-  });
+  const selectedUserId = sharedFilters.userId;
+  const debouncedSearch = useDebouncedValue(search, 400);
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    getDaysInRange(sharedFilters.from, sharedFilters.to) <= 31;
 
-  const { data: analytics, refetch: refetchAnalytics, isFetching } = useQuery({
-    queryKey: ['app-activity-today', selectedUserId],
-    queryFn: () => fetchTodayAppActivity(undefined, selectedUserId || undefined),
-    refetchInterval: 8000,
-  });
+  const handleResetAll = () => {
+    resetSharedFilters();
+    setSelectedCategory('');
+    setIsProductive('');
+    setSearch('');
+  };
 
-  const { data: timeline = [], refetch: refetchTimeline } = useQuery({
-    queryKey: ['app-activity-timeline', selectedCategory, selectedUserId],
+  // Shared employees list
+  const { employees: users } = useEmployees();
+
+  const {
+    data: analytics,
+    refetch: refetchAnalytics,
+    isFetching: analyticsFetching,
+    error: analyticsError,
+  } = useQuery({
+    queryKey: ['app-activity-today', sharedFilters.from, sharedFilters.to, selectedUserId, selectedCategory, isProductive, debouncedSearch],
     queryFn: () =>
-      fetchAppActivityTimeline({
+      fetchTodayAppActivity({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
         userId: selectedUserId || undefined,
         category: selectedCategory || undefined,
-        limit: 150,
+        isProductive: isProductive || undefined,
+        search: debouncedSearch || undefined,
       }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
     refetchInterval: 8000,
   });
+
+  const {
+    data: timeline = [],
+    refetch: refetchTimeline,
+    isFetching: timelineFetching,
+    error: timelineError,
+  } = useQuery({
+    queryKey: ['app-activity-timeline', sharedFilters.from, sharedFilters.to, selectedCategory, isProductive, selectedUserId, debouncedSearch],
+    queryFn: () =>
+      fetchAppActivityTimeline({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: selectedUserId || undefined,
+        category: selectedCategory || undefined,
+        isProductive: isProductive || undefined,
+        search: debouncedSearch || undefined,
+        limit: 150,
+      }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
+    refetchInterval: 8000,
+  });
+
+  const isFetching = analyticsFetching || timelineFetching;
+  const queryError = analyticsError || timelineError;
 
   const handleRefresh = () => {
     refetchAnalytics();
@@ -159,33 +212,25 @@ export const ActivityLogsPage: React.FC = () => {
     }
   };
 
-  const filteredTimeline = timeline.filter((item: AppActivityTimelineItem) => {
-    const matchesSearch =
-      !search ||
-      item.appName.toLowerCase().includes(search.toLowerCase()) ||
-      item.windowTitle.toLowerCase().includes(search.toLowerCase()) ||
-      item.processName.toLowerCase().includes(search.toLowerCase()) ||
-      (item.userId?.name && item.userId.name.toLowerCase().includes(search.toLowerCase()));
-
-    const matchesCategory = !selectedCategory || item.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  const filteredTimeline = timeline;
 
   // Export tools
   const handleCopy = () => {
+    const meta = `Date Range: ${sharedFilters.from} to ${sharedFilters.to}\n`;
     const header = 'SR. NO.\tNAME\tPROCESS\tTIME STAMP\tEMPLOYEE\tCATEGORY\tDURATION\n';
-    const rows = filteredTimeline
-      .map(
-        (item, idx) =>
-          `${idx + 1}\t${item.appName} - ${item.windowTitle}\t${item.processName}\t${formatTimestamp(
-            item.lastActiveAt
-          )}\t${item.userId?.name || 'Vishesh Sharma'}\t${item.category}\t${formatSeconds(
-            item.activeDurationSeconds
-          )}`
+    const rows = (viewMode === 'table' ? filteredTimeline : topApps)
+      .map((item: any, idx: number) =>
+        viewMode === 'table'
+          ? `${idx + 1}\t${item.appName} - ${item.windowTitle}\t${item.processName}\t${formatTimestamp(
+              item.lastActiveAt
+            )}\t${item.userId?.name || 'Unknown'}\t${item.category}\t${formatSeconds(item.activeDurationSeconds)}`
+          : `${idx + 1}\t${item.appName}\t${item.processName}\t${sharedFilters.from}..${sharedFilters.to}\t${
+              selectedUser?.name || 'All Employees'
+            }\t${item.category}\t${formatSeconds(item.activeDurationSeconds)}`
       )
       .join('\n');
 
-    navigator.clipboard.writeText(header + rows);
+    navigator.clipboard.writeText(meta + header + rows);
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
   };
@@ -197,7 +242,7 @@ export const ActivityLogsPage: React.FC = () => {
         (item, idx) =>
           `"${idx + 1}","${(item.windowTitle || item.appName).replace(/"/g, '""')}","${item.processName}","${formatTimestamp(
             item.lastActiveAt
-          )}","${(item.userId?.name || 'Vishesh Sharma').replace(/"/g, '""')}","${item.category}","${item.activeDurationSeconds}","${item.isProductive}"`
+          )}","${(item.userId?.name || 'Unknown').replace(/"/g, '""')}","${item.category}","${item.activeDurationSeconds}","${item.isProductive}"`
       )
       .join('\n');
 
@@ -205,7 +250,7 @@ export const ActivityLogsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `activity_logs_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `activity_${sharedFilters.from}_to_${sharedFilters.to}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -219,79 +264,61 @@ export const ActivityLogsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header and Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-gradient-to-tr from-brand-600/30 to-blue-500/20 border border-brand-500/30 text-brand-400">
-                <Activity className="w-6 h-6" />
-              </span>
-              Application Activity & Window Logs
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live Telemetry
-            </span>
-          </div>
-          <p className="text-sm text-slate-400 mt-1">
-            Real-time foreground window titles, duration metrics, and employee-wise application usage.
-          </p>
-        </div>
+      {/* Page Header */}
+      <PageHeader
+        icon={<Activity className="w-6 h-6" />}
+        title="Application Activity & Window Logs"
+        description="Real-time foreground window titles, duration metrics, and employee-wise application usage."
+        badge={
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1 whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            Live Telemetry
+          </span>
+        }
+      />
 
-        {/* Global Controls & Employee Filter */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Employee Wise Filter Dropdown */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg">
-            <Users className="w-4 h-4 text-sky-400 shrink-0" />
-            <span className="text-xs font-medium text-slate-400">Employee:</span>
-            <select
-              value={selectedUserId}
-              onChange={(e) => setSelectedUserId(e.target.value)}
-              className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer"
+      {/* Filter Toolbar */}
+      <FilterToolbar
+        actions={
+          <>
+            <FilterResetButton onReset={handleResetAll} />
+
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={isFetching}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors shadow-sm disabled:opacity-50"
             >
-              <option value="" className="bg-slate-900 text-slate-300">
-                All Employees ({users.length})
-              </option>
-              {users.map((u: User) => {
-                const uid = u._id || u.id || '';
-                return (
-                  <option key={uid} value={uid} className="bg-slate-900 text-white">
-                    {u.name} ({u.email})
-                  </option>
-                );
-              })}
-            </select>
-            {selectedUserId && (
-              <button
-                onClick={() => setSelectedUserId('')}
-                className="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800"
-                title="Clear employee filter"
-              >
-                Clear
-              </button>
-            )}
-          </div>
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
+              Refresh
+            </button>
 
-          <button
-            onClick={handleRefresh}
-            disabled={isFetching}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors shadow-sm disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
-            Refresh
-          </button>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/50 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Data
+            </button>
+          </>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          onChange={({ from, to, preset }) =>
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }))
+          }
+        />
+        <EmployeeSelect
+          value={selectedUserId}
+          onChange={(userId) => setSharedFilters((prev) => ({ ...prev, userId }))}
+        />
+      </FilterToolbar>
 
-          {/* Export Data Button */}
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/50 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Data
-          </button>
-        </div>
-      </div>
+      <FilterErrorBanner error={queryError} onRetry={handleRefresh} />
 
       {/* Employee Active Filter Indicator */}
       {selectedUser && (
@@ -308,7 +335,7 @@ export const ActivityLogsPage: React.FC = () => {
             )}
           </div>
           <button
-            onClick={() => setSelectedUserId('')}
+            onClick={() => setSharedFilters((prev) => ({ ...prev, userId: '' }))}
             className="text-xs text-sky-400 hover:text-sky-200 underline"
           >
             Show All Employees
@@ -495,19 +522,43 @@ export const ActivityLogsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Toolbar: Search Input matching Screenshot */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400 font-medium">Search:</span>
-            <div className="relative w-60">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
-              <input
-                type="text"
-                placeholder="Search name, title, or user..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
-              />
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by category"
+              value={selectedCategory}
+              onChange={setSelectedCategory}
+              minMenuWidth={180}
+              options={[
+                { value: '', label: 'All Categories' },
+                { value: 'development', label: 'Development' },
+                { value: 'productivity', label: 'Productivity' },
+                { value: 'communication', label: 'Communication' },
+                { value: 'browsing', label: 'Browsing' },
+                { value: 'entertainment', label: 'Entertainment' },
+                { value: 'utilities', label: 'Utilities' },
+                { value: 'other', label: 'Other' },
+              ]}
+            />
+
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by productivity"
+              value={isProductive}
+              onChange={setIsProductive}
+              minMenuWidth={150}
+              options={[
+                { value: '', label: 'All Types' },
+                { value: 'true', label: 'Productive' },
+                { value: 'false', label: 'Unproductive' },
+              ]}
+            />
+
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search employee, app, or title..."
+            />
           </div>
         </div>
 
@@ -528,8 +579,8 @@ export const ActivityLogsPage: React.FC = () => {
               <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
                 {filteredTimeline.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-500">
-                      No matching activity logs found for the selected filter.
+                    <td colSpan={6}>
+                      <FilterEmptyState onReset={handleResetAll} />
                     </td>
                   </tr>
                 ) : (

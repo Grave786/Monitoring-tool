@@ -7,7 +7,7 @@ import { User } from '../models/User.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
-import { getServerNow, getIstDateString } from '../utils/istTime.js';
+import { getServerNow, getIstDateString, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
 export const appActivityRouter = Router();
 
@@ -151,15 +151,79 @@ appActivityRouter.post('/sync', async (req: Request, res: Response): Promise<voi
   }
 });
 
-// GET /api/v1/app-activity/today - Aggregated analytics for today's application usage
+const appActivityQuerySchema = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  date: z.string().optional(),
+  userId: z.string().optional(),
+  category: z.string().optional(),
+  isProductive: z.enum(['true', 'false']).optional(),
+  processName: z.string().optional(),
+  search: z.string().optional(),
+  limit: z.string().optional(),
+});
+
+// GET /api/v1/app-activity/today - Aggregated analytics for application usage
 appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = new mongoose.Types.ObjectId(req.organisationId);
-    const today = getIstDateString();
+    const parsedQuery = appActivityQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid application activity filter parameters.',
+        errors: parsedQuery.error.format(),
+      });
+      return;
+    }
+
+    const { from, to, date, userId, category, isProductive, search } = parsedQuery.data;
+    let range;
+    try {
+      range = parseIstDateRange(from || date, to || date, 31);
+    } catch (rangeErr) {
+      res.status(400).json({
+        success: false,
+        message: (rangeErr as Error).message,
+        errorCode: 'INVALID_DATE_RANGE',
+      });
+      return;
+    }
+
+    const matchFilter: Record<string, unknown> = {
+      organisationId: orgId,
+      date: range.from === range.to ? range.from : { $gte: range.from, $lte: range.to },
+    };
+    if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+      matchFilter.userId = new mongoose.Types.ObjectId(userId);
+    }
+    if (category && category !== 'all') {
+      matchFilter.category = category;
+    }
+    if (isProductive !== undefined) {
+      matchFilter.isProductive = isProductive === 'true';
+    }
+    if (search && search.trim()) {
+      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+      const matchingUsers = await User.find(
+        { organisationId: orgId, $or: [{ name: safeRegex }, { email: safeRegex }] },
+        { _id: 1 }
+      ).lean();
+      const matchedUserIds = matchingUsers.map((u) => u._id);
+      const orClauses: Record<string, unknown>[] = [
+        { appName: safeRegex },
+        { windowTitle: safeRegex },
+        { processName: safeRegex },
+      ];
+      if (matchedUserIds.length > 0) {
+        orClauses.push({ userId: { $in: matchedUserIds } });
+      }
+      matchFilter.$or = orClauses;
+    }
 
     // Aggregated top applications by active duration
-    const topApps = await AppActivity.aggregate([
-      { $match: { organisationId: orgId, date: today } },
+    const allApps = await AppActivity.aggregate([
+      { $match: matchFilter },
       {
         $group: {
           _id: '$processName',
@@ -171,12 +235,12 @@ appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Reque
         },
       },
       { $sort: { totalDurationSeconds: -1 } },
-      { $limit: 15 },
     ]);
+    const topApps = allApps.slice(0, 15);
 
     // Aggregated category breakdown
     const categoryStats = await AppActivity.aggregate([
-      { $match: { organisationId: orgId, date: today } },
+      { $match: matchFilter },
       {
         $group: {
           _id: '$category',
@@ -190,7 +254,7 @@ appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Reque
     let totalDurationSeconds = 0;
     let productiveDurationSeconds = 0;
 
-    for (const app of topApps) {
+    for (const app of allApps) {
       totalDurationSeconds += app.totalDurationSeconds;
       if (app.isProductive) {
         productiveDurationSeconds += app.totalDurationSeconds;
@@ -205,7 +269,9 @@ appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Reque
     res.json({
       success: true,
       data: {
-        date: today,
+        date: range.from === range.to ? range.from : `${range.from} to ${range.to}`,
+        from: range.from,
+        to: range.to,
         summary: {
           totalAppTimeSeconds: totalDurationSeconds,
           productiveDurationSeconds,
@@ -242,14 +308,55 @@ appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Reque
 appActivityRouter.get('/timeline', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
-    const { userId, processName, category, date, limit = '100' } = req.query;
+    const parsedQuery = appActivityQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid timeline filter parameters.',
+        errors: parsedQuery.error.format(),
+      });
+      return;
+    }
 
-    const query: Record<string, unknown> = { organisationId: orgId };
+    const { from, to, date, userId, processName, category, isProductive, search, limit = '100' } = parsedQuery.data;
+    let range;
+    try {
+      range = parseIstDateRange(from || date, to || date, 31);
+    } catch (rangeErr) {
+      res.status(400).json({
+        success: false,
+        message: (rangeErr as Error).message,
+        errorCode: 'INVALID_DATE_RANGE',
+      });
+      return;
+    }
 
-    if (userId) query.userId = userId;
+    const query: Record<string, unknown> = {
+      organisationId: orgId,
+      date: range.from === range.to ? range.from : { $gte: range.from, $lte: range.to },
+    };
+
+    if (userId && mongoose.Types.ObjectId.isValid(userId)) query.userId = userId;
     if (processName) query.processName = processName;
-    if (category) query.category = category;
-    query.date = date ? String(date) : getIstDateString();
+    if (category && category !== 'all') query.category = category;
+    if (isProductive !== undefined) query.isProductive = isProductive === 'true';
+    if (search && search.trim()) {
+      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+      const matchingUsers = await User.find(
+        { organisationId: orgId, $or: [{ name: safeRegex }, { email: safeRegex }] },
+        { _id: 1 }
+      ).lean();
+      const matchedUserIds = matchingUsers.map((u) => u._id);
+      const orClauses: Record<string, unknown>[] = [
+        { appName: safeRegex },
+        { windowTitle: safeRegex },
+        { processName: safeRegex },
+      ];
+      if (matchedUserIds.length > 0) {
+        orClauses.push({ userId: { $in: matchedUserIds } });
+      }
+      query.$or = orClauses;
+    }
 
     const logs = await AppActivity.find(query)
       .populate('userId', 'name email department')

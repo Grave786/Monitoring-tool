@@ -13,7 +13,7 @@ import { requireRoles } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { verifyAccessToken } from '../utils/auth.js';
-import { getServerNow, getIstDateString } from '../utils/istTime.js';
+import { getServerNow, getIstDateString, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 import {
   uploadScreenshotToSpaces,
   deleteScreenshotFromSpaces,
@@ -195,6 +195,17 @@ screenshotRouter.post('/upload', async (req: Request, res: Response): Promise<vo
   }
 });
 
+const screenshotQuerySchema = z.object({
+  userId: z.string().optional(),
+  date: z.string().optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  processName: z.string().optional(),
+  search: z.string().optional(),
+  page: z.string().optional(),
+  limit: z.string().optional(),
+});
+
 // GET /api/v1/screenshots - Retrieves paginated screenshot gallery (Admin & Manager only)
 screenshotRouter.get(
   '/',
@@ -204,7 +215,17 @@ screenshotRouter.get(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;
-      const { userId, date, processName, search, page = '1', limit = '24' } = req.query;
+      const parsedQuery = screenshotQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid screenshot filter parameters.',
+          errors: parsedQuery.error.format(),
+        });
+        return;
+      }
+
+      const { userId, date, from, to, processName, search, page = '1', limit = '24' } = parsedQuery.data;
 
       const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
       const limitNum = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 24));
@@ -215,20 +236,42 @@ screenshotRouter.get(
         isArchived: false,
       };
 
+      if (from || to || date) {
+        let range;
+        try {
+          range = parseIstDateRange(from || date, to || date, 7);
+        } catch (rangeErr) {
+          res.status(400).json({
+            success: false,
+            message: (rangeErr as Error).message,
+            errorCode: 'INVALID_DATE_RANGE',
+          });
+          return;
+        }
+        filter.date = range.from === range.to ? range.from : { $gte: range.from, $lte: range.to };
+      }
+
       if (userId && mongoose.Types.ObjectId.isValid(String(userId))) {
         filter.userId = new mongoose.Types.ObjectId(String(userId));
       }
-      if (date) {
-        filter.date = String(date);
+      if (processName && processName.trim()) {
+        filter.activeProcess = { $regex: escapeRegex(String(processName).trim()), $options: 'i' };
       }
-      if (processName) {
-        filter.activeProcess = { $regex: String(processName), $options: 'i' };
-      }
-      if (search) {
-        filter.$or = [
-          { activeWindow: { $regex: String(search), $options: 'i' } },
-          { activeProcess: { $regex: String(search), $options: 'i' } },
+      if (search && search.trim()) {
+        const safeRegex = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
+        const matchingUsers = await User.find(
+          { organisationId: new mongoose.Types.ObjectId(orgId), $or: [{ name: safeRegex }, { email: safeRegex }] },
+          { _id: 1 }
+        ).lean();
+        const matchedUserIds = matchingUsers.map((u) => u._id);
+        const orClauses: Record<string, unknown>[] = [
+          { activeWindow: safeRegex },
+          { activeProcess: safeRegex },
         ];
+        if (matchedUserIds.length > 0) {
+          orClauses.push({ userId: { $in: matchedUserIds } });
+        }
+        filter.$or = orClauses;
       }
 
       const [totalCount, screenshots] = await Promise.all([

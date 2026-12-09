@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { APP_DISPLAY_NAME, APP_ENTERPRISE_NAME } from '../constants/brand';
 import { Layers, Shield, Building2, User, Mail, Lock, ArrowRight, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export const AuthPage: React.FC = () => {
@@ -75,9 +76,9 @@ export const AuthPage: React.FC = () => {
         <div className="w-14 h-14 rounded-2xl gradient-brand flex items-center justify-center shadow-2xl shadow-brand-500/30 mb-3 border border-white/10">
           <Layers className="w-8 h-8 text-white" />
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">WorkforceIQ Enterprise</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-white">{APP_ENTERPRISE_NAME}</h1>
         <p className="text-xs text-slate-400 mt-1 max-w-sm">
-          Multi-Tenant Workforce Monitoring & Employee Lifecycle Platform
+          Multi-Tenant {APP_DISPLAY_NAME} & Employee Lifecycle Platform
         </p>
       </div>
 

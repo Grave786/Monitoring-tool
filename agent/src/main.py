@@ -10,7 +10,7 @@ if __package__ is None or __package__ == "":
     parent_dir = str(pathlib.Path(__file__).resolve().parent.parent)
     if parent_dir not in sys.path:
         sys.path.insert(0, parent_dir)
-    from src.config.settings import get_settings
+    from src.config.settings import APP_WINDOW_TITLE, get_settings
     from src.utils.logger import setup_logger
     from src.storage.sqlite import LocalStorage
     from src.sync.api_client import ApiClient
@@ -23,7 +23,7 @@ if __package__ is None or __package__ == "":
     from src.screenshots.capturer import ScreenshotCapturer
     from src.config.policy import MonitoringPolicy
 else:
-    from .config.settings import get_settings
+    from .config.settings import APP_WINDOW_TITLE, get_settings
     from .utils.logger import setup_logger
     from .storage.sqlite import LocalStorage
     from .sync.api_client import ApiClient
@@ -36,12 +36,75 @@ else:
     from .screenshots.capturer import ScreenshotCapturer
     from .config.policy import MonitoringPolicy
 
+def _acquire_single_instance_mutex():
+    """Creates a named Windows mutex. Returns handle if primary instance, or None if already running."""
+    if platform.system() != "Windows":
+        return True
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        ERROR_ALREADY_EXISTS = 183
+        handle = kernel32.CreateMutexW(None, False, "Local\\WorkforceIQAgentMutex")
+        if not handle:
+            return True
+        if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+            kernel32.CloseHandle(handle)
+            _focus_existing_window()
+            return None
+        return handle
+    except Exception:
+        return True
+
+
+def _focus_existing_window():
+    """Restores and brings an existing WorkforceIQAgent window to the foreground."""
+    if platform.system() != "Windows":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+        found_hwnd = None
+
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def enum_cb(hwnd, _lparam):
+            nonlocal found_hwnd
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                if buf.value.endswith(APP_WINDOW_TITLE):
+                    found_hwnd = hwnd
+                    return False
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+        if found_hwnd:
+            user32.ShowWindow(found_hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(found_hwnd)
+    except Exception:
+        pass
+
+
 def main():
     settings = get_settings()
     logger = setup_logger(settings.agent_name, settings.log_level)
 
     # Launch desktop UI by default unless running in headless or single-pass mode
     if "--headless" not in sys.argv and "--cli" not in sys.argv and "--once" not in sys.argv:
+        mutex_handle = _acquire_single_instance_mutex()
+        if mutex_handle is None:
+            logger.info("Another instance of WorkforceIQAgent is already running. Focused existing window.")
+            return 0
+
+        if "--autostart" in sys.argv:
+            logger.info("Launched via Windows auto-start (--autostart). Waiting 10s for network readiness...")
+            time.sleep(10)
+
         if __package__ is None or __package__ == "":
             from src.ui.modal_utils import enable_windows_dpi_awareness
             from src.ui.app import AgentApp

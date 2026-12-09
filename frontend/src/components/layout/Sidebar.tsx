@@ -17,6 +17,7 @@ import {
   LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { APP_NAME } from '../../constants/brand';
 
 interface SidebarProps {
   currentPath: string;
@@ -83,7 +84,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
           <Layers className="w-5 h-5 text-white" />
         </div>
         <div>
-          <h1 className="font-bold text-sm tracking-wide text-white leading-tight">WorkforceIQ</h1>
+          <h1 className="font-bold text-sm tracking-wide text-white leading-tight">{APP_NAME}</h1>
           <span className="text-[10px] font-semibold tracking-wider uppercase text-brand-400">Multi-Tenant Platform</span>
         </div>
       </div>

@@ -2,6 +2,7 @@ import customtkinter as ctk
 import threading
 from typing import Callable, Dict, Any
 from .theme import THEME, SPACING, RADIUS, TYPOGRAPHY
+from ..config.settings import APP_NAME
 from ..sync.api_client import ApiClient
 from ..utils.logger import setup_logger
 
@@ -13,16 +14,45 @@ class LoginFrame(ctk.CTkFrame):
         self,
         master,
         api_client: ApiClient,
-        on_login_success: Callable[[Dict[str, Any], Dict[str, Any], Dict[str, Any]], None],
+        on_login_success: Callable[[Dict[str, Any], Dict[str, Any], Dict[str, Any], bool, str], None],
+        prefilled_email: str = "",
+        prefilled_password: str = "",
+        remember_me: bool = False,
+        app_version: str = "1.0.0",
+        initial_error: str = "",
+        on_clear_saved_password: Optional[Callable[[], None]] = None,
         **kwargs,
     ):
         super().__init__(master, fg_color=THEME["bg_dark"], **kwargs)
         self.client = api_client
         self.on_login_success = on_login_success
-
+        self.prefilled_email = prefilled_email
+        self.prefilled_password = prefilled_password
+        self.initial_remember_me = remember_me
+        self.app_version = app_version
+        self.initial_error = initial_error
+        self.on_clear_saved_password = on_clear_saved_password
+        self._used_prefilled_password = bool(prefilled_email and prefilled_password)
         self.server_ready = False
+
         self._build_ui()
-        self.after(80, self.email_entry.focus_set)
+        if self.prefilled_email:
+            self.set_prefilled_email(self.prefilled_email)
+        if self.prefilled_password:
+            self.set_prefilled_password(self.prefilled_password)
+            # Clear transient attribute immediately after populating entry widget
+            self.prefilled_password = ""
+
+        if self.prefilled_email and self._used_prefilled_password:
+            self.after(80, self.login_btn.focus_set)
+        elif self.prefilled_email:
+            self.after(80, self.pw_entry.focus_set)
+        else:
+            self.after(80, self.email_entry.focus_set)
+
+        if self.initial_error:
+            self._show_error(self.initial_error)
+
         self._wake_server()
 
     def _build_ui(self):
@@ -34,11 +64,11 @@ class LoginFrame(ctk.CTkFrame):
 
         # Brand Header
         header_frame = ctk.CTkFrame(container, fg_color="transparent")
-        header_frame.pack(pady=(0, SPACING["xl"]))
+        header_frame.pack(pady=(0, SPACING["lg"]))
 
         brand_badge = ctk.CTkLabel(
             header_frame,
-            text="⚡ WORKFORCE IQ",
+            text=f"⚡ {APP_NAME.upper()}",
             font=ctk.CTkFont(*TYPOGRAPHY["badge"]),
             text_color=THEME["blue"],
             fg_color=THEME["card_bg_elevated"],
@@ -64,16 +94,17 @@ class LoginFrame(ctk.CTkFrame):
         )
         brand_sub.pack(pady=(SPACING["xs"], 0))
 
-        # Login Card Container
+        # Login Card Container (~420-440px)
         card = ctk.CTkFrame(
             container,
             fg_color=THEME["card_bg"],
             corner_radius=RADIUS["lg"],
             border_width=1,
             border_color=THEME["border_subtle"],
-            width=440,
+            width=430,
         )
-        card.pack(ipadx=SPACING["lg"], ipady=SPACING["lg"])
+        card.pack(ipadx=SPACING["lg"], ipady=SPACING["md"])
+        card.pack_propagate(False) if False else None
 
         # Email field
         email_label = ctk.CTkLabel(
@@ -83,25 +114,29 @@ class LoginFrame(ctk.CTkFrame):
             text_color=THEME["text_primary"],
             anchor="w",
         )
-        email_label.pack(fill="x", padx=SPACING["lg"], pady=(SPACING["md"], SPACING["xs"]))
+        email_label.pack(fill="x", padx=SPACING["xl"], pady=(SPACING["xl"], SPACING["xs"]))
 
         self.email_entry = ctk.CTkEntry(
             card,
-            placeholder_text="e.g. john.doe@acme.com",
+            placeholder_text="name@company.com",
             font=ctk.CTkFont(*TYPOGRAPHY["body"]),
             fg_color=THEME["input_bg"],
             border_color=THEME["input_border"],
             text_color=THEME["input_text"],
             placeholder_text_color=THEME["text_muted"],
-            height=42,
+            height=44,
+            width=380,
             corner_radius=RADIUS["md"],
         )
-        self.email_entry.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["md"]))
+        self.email_entry.pack(fill="x", padx=SPACING["xl"], pady=(0, SPACING["md"]))
         self.email_entry.bind("<Return>", lambda _e: self._handle_login())
+        self.email_entry.bind("<FocusIn>", lambda _e: self.email_entry.configure(border_color=THEME["card_border_focus"]))
+        self.email_entry.bind("<FocusOut>", lambda _e: self.email_entry.configure(border_color=THEME["input_border"]))
+        self.email_entry.bind("<KeyRelease>", self._on_input_change)
 
         # Password field
         pw_header = ctk.CTkFrame(card, fg_color="transparent")
-        pw_header.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["xs"]))
+        pw_header.pack(fill="x", padx=SPACING["xl"], pady=(0, SPACING["xs"]))
 
         pw_label = ctk.CTkLabel(
             pw_header,
@@ -112,38 +147,74 @@ class LoginFrame(ctk.CTkFrame):
         )
         pw_label.pack(side="left")
 
-        self.show_pw_var = ctk.BooleanVar(value=False)
-        self.show_pw_cb = ctk.CTkCheckBox(
+        self.show_pw_visible = False
+        self.show_pw_btn = ctk.CTkButton(
             pw_header,
             text="Show",
-            variable=self.show_pw_var,
             command=self._toggle_password_visibility,
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
-            text_color=THEME["text_secondary"],
-            checkbox_width=16,
-            checkbox_height=16,
-            corner_radius=4,
-            border_width=1,
+            fg_color="transparent",
+            hover_color=THEME["card_bg_elevated"],
+            text_color=THEME["blue"],
+            width=48,
+            height=22,
+            corner_radius=RADIUS["sm"],
             cursor="hand2",
         )
-        self.show_pw_cb.pack(side="right")
+        self.show_pw_btn.pack(side="right")
 
         self.pw_entry = ctk.CTkEntry(
             card,
-            placeholder_text="••••••••",
+            placeholder_text="Enter your password",
             show="*",
             font=ctk.CTkFont(*TYPOGRAPHY["body"]),
             fg_color=THEME["input_bg"],
             border_color=THEME["input_border"],
             text_color=THEME["input_text"],
             placeholder_text_color=THEME["text_muted"],
-            height=42,
+            height=44,
+            width=380,
             corner_radius=RADIUS["md"],
         )
-        self.pw_entry.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["md"]))
+        self.pw_entry.pack(fill="x", padx=SPACING["xl"], pady=(0, SPACING["md"]))
         self.pw_entry.bind("<Return>", lambda _e: self._handle_login())
+        self.pw_entry.bind("<FocusIn>", lambda _e: self.pw_entry.configure(border_color=THEME["card_border_focus"]))
+        self.pw_entry.bind("<FocusOut>", lambda _e: self.pw_entry.configure(border_color=THEME["input_border"]))
+        self.pw_entry.bind("<KeyRelease>", self._on_input_change)
 
-        # Inline error banner
+        # Remember me checkbox + hint
+        remember_frame = ctk.CTkFrame(card, fg_color="transparent")
+        remember_frame.pack(fill="x", padx=SPACING["xl"], pady=(0, SPACING["md"]))
+
+        self.remember_var = ctk.BooleanVar(value=self.initial_remember_me)
+        self.remember_cb = ctk.CTkCheckBox(
+            remember_frame,
+            text="Remember me on this device",
+            variable=self.remember_var,
+            font=ctk.CTkFont(*TYPOGRAPHY["body"]),
+            text_color=THEME["text_primary"],
+            fg_color=THEME["blue"],
+            hover_color=THEME["blue_hover"],
+            border_color=THEME["text_secondary"],
+            checkmark_color="#FFFFFF",
+            checkbox_width=18,
+            checkbox_height=18,
+            corner_radius=4,
+            border_width=2,
+            cursor="hand2",
+        )
+        self.remember_cb.pack(anchor="w")
+
+        remember_hint = ctk.CTkLabel(
+            remember_frame,
+            text="Saved securely on this computer for this Windows user",
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["text_muted"],
+            anchor="w",
+        )
+        remember_hint.pack(anchor="w", padx=(26, 0), pady=(2, 0))
+
+        # Inline error / connecting banner
         self.error_banner = ctk.CTkFrame(
             card,
             fg_color=THEME["toast_error_bg"],
@@ -156,7 +227,7 @@ class LoginFrame(ctk.CTkFrame):
             text="",
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
             text_color=THEME["text_ruby"],
-            wraplength=300,
+            wraplength=290,
             justify="left",
             anchor="w",
         )
@@ -191,28 +262,57 @@ class LoginFrame(ctk.CTkFrame):
             corner_radius=RADIUS["md"],
             cursor="hand2",
         )
-        self.login_btn.pack(fill="x", padx=SPACING["lg"], pady=(SPACING["xs"], SPACING["md"]))
+        self.login_btn.pack(fill="x", padx=SPACING["xl"], pady=(SPACING["xs"], SPACING["xl"]))
 
-        # Footer notes
+        # Explicit Tab order: email -> password -> remember me -> sign in
+        def _focus_next(target):
+            target.focus_set()
+            return "break"
+
+        self.email_entry.bind("<Tab>", lambda _e: _focus_next(self.pw_entry))
+        self.pw_entry.bind("<Tab>", lambda _e: _focus_next(self.remember_cb))
+        self.remember_cb.bind("<Tab>", lambda _e: _focus_next(self.login_btn))
+        self.login_btn.bind("<Tab>", lambda _e: _focus_next(self.email_entry))
+
+        # Footer notes + app version
+        footer_frame = ctk.CTkFrame(container, fg_color="transparent")
+        footer_frame.pack(pady=(SPACING["lg"], 0))
+
         footer_label = ctk.CTkLabel(
-            container,
+            footer_frame,
             text="🔒 Verified Machine Guid & Enterprise Tenant Isolation",
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
             text_color=THEME["text_muted"],
         )
-        footer_label.pack(pady=(SPACING["lg"], 0))
+        footer_label.pack()
+
+        version_label = ctk.CTkLabel(
+            footer_frame,
+            text=f"{APP_NAME} Agent v{self.app_version}",
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["text_muted"],
+        )
+        version_label.pack(pady=(2, 0))
+
+    def _on_input_change(self, _event=None):
+        if self.server_ready and self.error_banner.winfo_manager():
+            self._show_banner("", kind="error", show_retry=False)
 
     def _toggle_password_visibility(self):
-        if self.show_pw_var.get():
+        self.show_pw_visible = not self.show_pw_visible
+        if self.show_pw_visible:
             self.pw_entry.configure(show="")
+            self.show_pw_btn.configure(text="Hide")
         else:
             self.pw_entry.configure(show="*")
+            self.show_pw_btn.configure(text="Show")
 
     def _set_form_disabled(self, disabled: bool, button_text: str = "Sign In to Agent"):
         state = "disabled" if disabled else "normal"
         self.email_entry.configure(state=state)
         self.pw_entry.configure(state=state)
-        self.show_pw_cb.configure(state=state)
+        self.show_pw_btn.configure(state=state)
+        self.remember_cb.configure(state=state)
         self.login_btn.configure(
             state=state,
             text="Signing in..." if (disabled and button_text == "Sign In to Agent") else button_text,
@@ -237,7 +337,7 @@ class LoginFrame(ctk.CTkFrame):
             if not self.error_banner.winfo_manager():
                 self.error_banner.pack(
                     fill="x",
-                    padx=SPACING["lg"],
+                    padx=SPACING["xl"],
                     pady=(0, SPACING["md"]),
                     before=self.login_btn,
                 )
@@ -276,7 +376,11 @@ class LoginFrame(ctk.CTkFrame):
             return
 
         self.server_ready = True
-        self._show_banner("", kind="info", show_retry=False)
+        if self.initial_error:
+            self._show_error(self.initial_error)
+            self.initial_error = ""
+        else:
+            self._show_banner("", kind="info", show_retry=False)
         self.login_btn.configure(state="normal", text="Sign In to Agent")
 
     def _handle_login(self):
@@ -291,18 +395,36 @@ class LoginFrame(ctk.CTkFrame):
 
         self._show_error("")
         self._set_form_disabled(True)
+        was_prefilled = self._used_prefilled_password and (password == self.pw_entry.get().strip())
 
         def thread_task():
             res = self.client.login(email=email, password=password)
-            self.after(0, lambda: self._process_login_response(res))
+            self.after(0, lambda: self._process_login_response(res, password, was_prefilled))
 
         threading.Thread(target=thread_task, daemon=True).start()
 
-    def _process_login_response(self, res: Dict[str, Any]):
+    def _is_invalid_credentials_error(self, error_msg: str) -> bool:
+        lower = (error_msg or "").lower()
+        if any(net in lower for net in ("timed out", "unable to connect", "connection", "500", "502", "503", "504")):
+            return False
+        return any(
+            marker in lower
+            for marker in ("invalid", "incorrect", "password", "credentials", "unauthorized", "401")
+        )
+
+    def _process_login_response(self, res: Dict[str, Any], submitted_password: str, was_prefilled: bool):
         self._set_form_disabled(False)
 
         if not res.get("success"):
             error_msg = res.get("error") or res.get("message") or "Authentication failed. Check credentials."
+            if was_prefilled and self._is_invalid_credentials_error(error_msg):
+                if self.on_clear_saved_password:
+                    self.on_clear_saved_password()
+                self.pw_entry.delete(0, "end")
+                self._used_prefilled_password = False
+                self._show_error("Your saved password is no longer valid. Please enter your new password.")
+                self.pw_entry.focus_set()
+                return
             self._show_error(error_msg)
             return
 
@@ -310,11 +432,20 @@ class LoginFrame(ctk.CTkFrame):
         user_info = data.get("user", {})
         org_info = data.get("organisation", {})
         token_info = data.get("tokens", {})
+        remember = bool(self.remember_var.get())
+
+        if not remember:
+            self.pw_entry.delete(0, "end")
 
         logger.info(f"User {user_info.get('email')} successfully logged in on agent.")
-        self.on_login_success(user_info, org_info, token_info)
+        self.on_login_success(user_info, org_info, token_info, remember, submitted_password if remember else "")
 
     def set_prefilled_email(self, email: str):
         if email:
             self.email_entry.delete(0, "end")
             self.email_entry.insert(0, email)
+
+    def set_prefilled_password(self, password: str):
+        if password:
+            self.pw_entry.delete(0, "end")
+            self.pw_entry.insert(0, password)

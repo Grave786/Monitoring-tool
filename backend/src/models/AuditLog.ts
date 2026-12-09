@@ -7,6 +7,7 @@ export type AuditAction =
   | 'AUTH_LOGOUT'
   | 'AUTH_TOKEN_REFRESHED'
   | 'AUTH_PASSWORD_CHANGED'
+  | 'AUTH_PROFILE_UPDATED'
   // User Management
   | 'USER_CREATED'
   | 'USER_UPDATED'

@@ -8,6 +8,7 @@ import {
   PurgeResult,
 } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { Dropdown } from '../components/common/Dropdown';
 import {
   Building2,
   Shield,
@@ -290,52 +291,61 @@ export const OrganisationSettingsPage: React.FC = () => {
                 <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
                   <Camera className="w-3.5 h-3.5 text-brand-400" /> Screenshot Interval
                 </label>
-                <select
+                <Dropdown
+                  size="sm"
                   disabled={!isAdmin}
-                  value={screenshotInterval}
-                  onChange={(e) => setScreenshotInterval(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500 disabled:opacity-60"
-                >
-                  <option value={60}>Every 1 Minute</option>
-                  <option value={180}>Every 3 Minutes</option>
-                  <option value={300}>Every 5 Minutes (Standard)</option>
-                  <option value={600}>Every 10 Minutes</option>
-                </select>
+                  ariaLabel="Screenshot interval"
+                  value={String(screenshotInterval)}
+                  onChange={(val) => setScreenshotInterval(Number(val))}
+                  className="w-full"
+                  options={[
+                    { value: '60', label: 'Every 1 Minute' },
+                    { value: '180', label: 'Every 3 Minutes' },
+                    { value: '300', label: 'Every 5 Minutes (Standard)' },
+                    { value: '600', label: 'Every 10 Minutes' },
+                  ]}
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-brand-400" /> Inactivity Idle Threshold
                 </label>
-                <select
+                <Dropdown
+                  size="sm"
                   disabled={!isAdmin}
-                  value={idleThreshold}
-                  onChange={(e) => setIdleThreshold(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500 disabled:opacity-60"
-                >
-                  <option value={60}>1 Minute</option>
-                  <option value={180}>3 Minutes (Recommended)</option>
-                  <option value={300}>5 Minutes</option>
-                  <option value={600}>10 Minutes</option>
-                </select>
+                  ariaLabel="Inactivity idle threshold"
+                  value={String(idleThreshold)}
+                  onChange={(val) => setIdleThreshold(Number(val))}
+                  className="w-full"
+                  options={[
+                    { value: '60', label: '1 Minute' },
+                    { value: '180', label: '3 Minutes (Recommended)' },
+                    { value: '300', label: '5 Minutes' },
+                    { value: '600', label: '10 Minutes' },
+                  ]}
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
                   <Archive className="w-3.5 h-3.5 text-brand-400" /> Data Retention Lifecycle
                 </label>
-                <select
+                <Dropdown
+                  size="sm"
                   disabled={!isAdmin}
-                  value={dataRetentionDays}
-                  onChange={(e) => setDataRetentionDays(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500 disabled:opacity-60"
-                >
-                  <option value={30}>30 Days</option>
-                  <option value={60}>60 Days</option>
-                  <option value={90}>90 Days (Enterprise Standard)</option>
-                  <option value={180}>180 Days</option>
-                  <option value={365}>1 Year</option>
-                </select>
+                  ariaLabel="Data retention lifecycle"
+                  value={String(dataRetentionDays)}
+                  onChange={(val) => setDataRetentionDays(Number(val))}
+                  className="w-full"
+                  options={[
+                    { value: '30', label: '30 Days' },
+                    { value: '60', label: '60 Days' },
+                    { value: '90', label: '90 Days (Enterprise Standard)' },
+                    { value: '180', label: '180 Days' },
+                    { value: '365', label: '1 Year' },
+                  ]}
+                />
               </div>
             </div>
           </div>

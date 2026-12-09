@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   FileBarChart2,
   Download,
-  Calendar,
   Users,
   Clock,
   Zap,
@@ -12,7 +11,6 @@ import {
   Monitor,
   CheckCircle2,
   RefreshCw,
-  Search,
   ChevronDown,
   Layers,
   ChevronLeft,
@@ -24,68 +22,41 @@ import {
   fetchEmployeeReports,
   exportReportCSV,
 } from '../services/api';
-
-type DatePreset = 'today' | 'yesterday' | '7days' | '30days' | 'custom';
+import {
+  FilterResetButton,
+  TableSearchInput,
+  FilterEmptyState,
+  FilterErrorBanner,
+  formatDateRangeLabel,
+  getDaysInRange,
+  useDebouncedValue,
+  useSharedFilters,
+} from '../components/common/FilterBar';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import { EmployeeSelect } from '../components/common/EmployeeSelect';
+import { Dropdown } from '../components/common/Dropdown';
 
 export const ReportsPage: React.FC = () => {
-  const [preset, setPreset] = useState<DatePreset>('7days');
+  const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [department, setDepartment] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportDropdownOpen, setExportDropdownOpen] = useState<boolean>(false);
 
-  // Compute dates based on preset
-  const getDateRange = () => {
-    const today = new Date();
-    const formatDate = (d: Date) => d.toISOString().split('T')[0];
+  const debouncedSearch = useDebouncedValue(searchTerm, 400);
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    getDaysInRange(sharedFilters.from, sharedFilters.to) <= 31;
 
-    if (preset === 'today') {
-      const dStr = formatDate(today);
-      return { startDate: dStr, endDate: dStr };
-    }
-    if (preset === 'yesterday') {
-      const y = new Date();
-      y.setDate(today.getDate() - 1);
-      const yStr = formatDate(y);
-      return { startDate: yStr, endDate: yStr };
-    }
-    if (preset === '30days') {
-      const past = new Date();
-      past.setDate(today.getDate() - 29);
-      return { startDate: formatDate(past), endDate: formatDate(today) };
-    }
-    // Default 7 days
-    const past7 = new Date();
-    past7.setDate(today.getDate() - 6);
-    return { startDate: formatDate(past7), endDate: formatDate(today) };
-  };
-
-  const [dateRange, setDateRange] = useState(getDateRange());
-
-  const handlePresetChange = (newPreset: DatePreset) => {
-    setPreset(newPreset);
-    if (newPreset !== 'custom') {
-      const today = new Date();
-      const formatDate = (d: Date) => d.toISOString().split('T')[0];
-      if (newPreset === 'today') {
-        const dStr = formatDate(today);
-        setDateRange({ startDate: dStr, endDate: dStr });
-      } else if (newPreset === 'yesterday') {
-        const y = new Date();
-        y.setDate(today.getDate() - 1);
-        const yStr = formatDate(y);
-        setDateRange({ startDate: yStr, endDate: yStr });
-      } else if (newPreset === '30days') {
-        const past = new Date();
-        past.setDate(today.getDate() - 29);
-        setDateRange({ startDate: formatDate(past), endDate: formatDate(today) });
-      } else if (newPreset === '7days') {
-        const past7 = new Date();
-        past7.setDate(today.getDate() - 6);
-        setDateRange({ startDate: formatDate(past7), endDate: formatDate(today) });
-      }
-    }
+  const handleResetAll = () => {
+    resetSharedFilters();
+    setDepartment('all');
+    setSearchTerm('');
+    setPage(1);
   };
 
   // Queries
@@ -96,30 +67,38 @@ export const ReportsPage: React.FC = () => {
     refetch: refetchSummary,
     error: summaryError,
   } = useQuery({
-    queryKey: ['report-summary', dateRange.startDate, dateRange.endDate, department],
+    queryKey: ['report-summary', sharedFilters.from, sharedFilters.to, sharedFilters.userId, department, debouncedSearch],
     queryFn: () =>
       fetchReportSummary({
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: sharedFilters.userId || undefined,
         department: department === 'all' ? undefined : department,
+        search: debouncedSearch || undefined,
       }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
   });
 
   const {
     data: employeeData,
     isLoading: employeeLoading,
     refetch: refetchEmployees,
+    error: employeesError,
   } = useQuery({
-    queryKey: ['report-employees', dateRange.startDate, dateRange.endDate, department, searchTerm, page],
+    queryKey: ['report-employees', sharedFilters.from, sharedFilters.to, sharedFilters.userId, department, debouncedSearch, page],
     queryFn: () =>
       fetchEmployeeReports({
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: sharedFilters.userId || undefined,
         department: department === 'all' ? undefined : department,
-        search: searchTerm || undefined,
+        search: debouncedSearch || undefined,
         page,
         limit: 15,
       }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
   });
 
   const handleExport = async (type: 'timesheets' | 'employees' | 'applications' | 'browsing') => {
@@ -128,9 +107,11 @@ export const ReportsPage: React.FC = () => {
       setExportDropdownOpen(false);
       await exportReportCSV({
         type,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: sharedFilters.userId || undefined,
         department: department === 'all' ? undefined : department,
+        search: debouncedSearch || undefined,
       });
     } catch (err: any) {
       alert(`Export failed: ${err.message || 'Unknown error'}`);
@@ -170,106 +151,37 @@ export const ReportsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Banner & Control Bar */}
-      {summaryError && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center justify-between">
-          <span>Failed to load summary metrics. Please check network connectivity or refresh.</span>
-          <button onClick={() => refetchSummary()} className="underline hover:text-white">Retry</button>
-        </div>
-      )}
+      <FilterErrorBanner
+        error={summaryError || employeesError}
+        onRetry={() => {
+          refetchSummary();
+          refetchEmployees();
+        }}
+      />
 
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/60 p-5 rounded-2xl border border-slate-800 backdrop-blur-sm">
-        <div>
-          <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider mb-1">
-            <FileBarChart2 className="w-4 h-4" />
-            <span>Phase 11 • Workforce Analytics & Intelligence</span>
-          </div>
-          <h1 className="text-xl font-bold text-white tracking-tight">Workforce Reports & Executive Insights</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Cross-tenant consolidated attendance, application engagement, and productivity metrics
-          </p>
-        </div>
+      <PageHeader
+        icon={<FileBarChart2 className="w-6 h-6" />}
+        title={`Workforce Reports & Executive Insights (${formatDateRangeLabel(sharedFilters.from, sharedFilters.to, sharedFilters.preset)})`}
+        description={`Consolidated attendance, application engagement, and productivity metrics (${sharedFilters.from} to ${sharedFilters.to} IST)`}
+      />
 
-        {/* Action Controls */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Preset Buttons */}
-          <div className="bg-slate-950/80 p-1 rounded-xl border border-slate-800 flex items-center text-xs">
-            <button
-              onClick={() => handlePresetChange('today')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-                preset === 'today'
-                  ? 'bg-brand-500 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Today
-            </button>
-            <button
-              onClick={() => handlePresetChange('yesterday')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-                preset === 'yesterday'
-                  ? 'bg-brand-500 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Yesterday
-            </button>
-            <button
-              onClick={() => handlePresetChange('7days')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-                preset === '7days'
-                  ? 'bg-brand-500 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Last 7 Days
-            </button>
-            <button
-              onClick={() => handlePresetChange('30days')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-                preset === '30days'
-                  ? 'bg-brand-500 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Last 30 Days
-            </button>
-          </div>
+      <FilterToolbar
+        actions={
+          <>
+            <FilterResetButton onReset={handleResetAll} />
 
-          {/* Date Range Inputs */}
-          <div className="flex items-center gap-2 bg-slate-950/80 px-3 py-1.5 rounded-xl border border-slate-800 text-xs text-slate-300">
-            <Calendar className="w-3.5 h-3.5 text-slate-500" />
-            <input
-              type="date"
-              value={dateRange.startDate}
-              onChange={(e) => {
-                setPreset('custom');
-                setDateRange((prev) => ({ ...prev, startDate: e.target.value }));
-              }}
-              className="bg-transparent border-0 text-slate-200 focus:outline-none focus:ring-0 text-xs p-0"
-            />
-            <span className="text-slate-600">to</span>
-            <input
-              type="date"
-              value={dateRange.endDate}
-              onChange={(e) => {
-                setPreset('custom');
-                setDateRange((prev) => ({ ...prev, endDate: e.target.value }));
-              }}
-              className="bg-transparent border-0 text-slate-200 focus:outline-none focus:ring-0 text-xs p-0"
-            />
-          </div>
-
-          {/* Export Dropdown */}
-          <div className="relative">
-            <button
-              onClick={() => setExportDropdownOpen(!exportDropdownOpen)}
-              disabled={isExporting}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold transition-all shadow-md shadow-brand-600/20 disabled:opacity-50"
-            >
-              <Download className={`w-3.5 h-3.5 ${isExporting ? 'animate-bounce' : ''}`} />
-              <span>{isExporting ? 'Exporting...' : 'Export CSV'}</span>
-              <ChevronDown className="w-3 h-3 ml-0.5" />
-            </button>
+            {/* Export Dropdown */}
+            <div className="relative w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setExportDropdownOpen(!exportDropdownOpen)}
+                disabled={isExporting}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-all shadow-lg shadow-emerald-950/50 disabled:opacity-50"
+              >
+                <Download className={`w-3.5 h-3.5 ${isExporting ? 'animate-bounce' : ''}`} />
+                <span>{isExporting ? 'Exporting...' : 'Export CSV'}</span>
+                <ChevronDown className="w-3 h-3 ml-0.5" />
+              </button>
 
             {exportDropdownOpen && (
               <div className="absolute right-0 mt-2 w-56 bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl py-1 z-50 animate-in fade-in zoom-in-95">
@@ -310,18 +222,38 @@ export const ReportsPage: React.FC = () => {
 
           {/* Refresh Button */}
           <button
+            type="button"
             onClick={() => {
               refetchSummary();
               refetchEmployees();
             }}
             disabled={summaryLoading || summaryRefetching}
-            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition-all border border-slate-700"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-medium transition-colors"
             title="Refresh Data"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${summaryRefetching ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
           </button>
-        </div>
-      </div>
+          </>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          onChange={({ from, to, preset }) => {
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }));
+            setPage(1);
+          }}
+        />
+        <EmployeeSelect
+          value={sharedFilters.userId}
+          onChange={(userId) => {
+            setSharedFilters((prev) => ({ ...prev, userId }));
+            setPage(1);
+          }}
+        />
+      </FilterToolbar>
 
       {/* KPI Cards Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -619,42 +551,37 @@ export const ReportsPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Department Filter */}
-            <div className="flex items-center gap-2 bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-800 text-xs">
-              <Filter className="w-3.5 h-3.5 text-slate-500" />
-              <select
-                value={department}
-                onChange={(e) => {
-                  setDepartment(e.target.value);
-                  setPage(1);
-                }}
-                className="bg-transparent border-0 text-slate-200 focus:outline-none focus:ring-0 text-xs p-0 cursor-pointer"
-              >
-                <option value="all" className="bg-slate-900 text-slate-200">All Departments</option>
-                <option value="Engineering" className="bg-slate-900 text-slate-200">Engineering</option>
-                <option value="Product" className="bg-slate-900 text-slate-200">Product</option>
-                <option value="Sales" className="bg-slate-900 text-slate-200">Sales</option>
-                <option value="Marketing" className="bg-slate-900 text-slate-200">Marketing</option>
-                <option value="Operations" className="bg-slate-900 text-slate-200">Operations</option>
-                <option value="General" className="bg-slate-900 text-slate-200">General</option>
-              </select>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by department"
+              leftIcon={<Filter className="w-3.5 h-3.5 text-slate-400" />}
+              value={department}
+              onChange={(val) => {
+                setDepartment(val);
+                setPage(1);
+              }}
+              minMenuWidth={170}
+              options={[
+                { value: 'all', label: 'All Departments' },
+                { value: 'Engineering', label: 'Engineering' },
+                { value: 'Product', label: 'Product' },
+                { value: 'Sales', label: 'Sales' },
+                { value: 'Marketing', label: 'Marketing' },
+                { value: 'Operations', label: 'Operations' },
+                { value: 'General', label: 'General' },
+              ]}
+            />
 
             {/* Search Input */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search employee..."
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setPage(1);
-                }}
-                className="bg-slate-950/80 border border-slate-800 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
-              />
-            </div>
+            <TableSearchInput
+              value={searchTerm}
+              onChange={(val) => {
+                setSearchTerm(val);
+                setPage(1);
+              }}
+              placeholder="Search employee name, email, or role..."
+            />
           </div>
         </div>
 
@@ -684,8 +611,8 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               ) : !employeeData?.data || employeeData.data.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500">
-                    No employee metrics found for the selected criteria.
+                  <td colSpan={7}>
+                    <FilterEmptyState onReset={handleResetAll} />
                   </td>
                 </tr>
               ) : (

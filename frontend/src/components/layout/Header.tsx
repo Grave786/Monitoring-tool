@@ -1,18 +1,98 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Building2, CheckCircle2, AlertTriangle, LogOut, X } from 'lucide-react';
+import {
+  Search,
+  Building2,
+  CheckCircle2,
+  AlertTriangle,
+  LogOut,
+  X,
+  ChevronDown,
+  User as UserIcon,
+} from 'lucide-react';
 import { HealthResponse } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { APP_NAME } from '../../constants/brand';
+import type { ProfileTab } from '../../pages/ProfilePage';
 
 interface HeaderProps {
   healthData?: HealthResponse;
   isLoading: boolean;
+  currentPath?: string;
+  onOpenProfile?: (tab: ProfileTab) => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ healthData, isLoading }) => {
+export const Header: React.FC<HeaderProps> = ({
+  healthData,
+  isLoading,
+  currentPath,
+  onOpenProfile,
+}) => {
   const { user, organisation, logout } = useAuth();
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 64, right: 24 });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const isHealthy = healthData?.data.status === 'healthy';
+
+  const updateMenuPosition = () => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    setMenuPos({
+      top: rect.bottom + 8,
+      right: Math.max(12, window.innerWidth - rect.right),
+    });
+  };
+
+  useEffect(() => {
+    setIsMenuOpen(false);
+  }, [currentPath]);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    updateMenuPosition();
+
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(target)
+      ) {
+        setIsMenuOpen(false);
+      }
+    };
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMenuOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key === 'Tab') {
+        setIsMenuOpen(false);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+        if (!items || items.length === 0) return;
+        e.preventDefault();
+        const activeIdx = Array.from(items).indexOf(document.activeElement as HTMLButtonElement);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? (activeIdx + 1) % items.length
+            : (activeIdx - 1 + items.length) % items.length;
+        items[nextIdx].focus();
+      }
+    };
+
+    window.addEventListener('resize', updateMenuPosition);
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('resize', updateMenuPosition);
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [isMenuOpen]);
 
   useEffect(() => {
     if (!isLogoutModalOpen) return;
@@ -84,29 +164,102 @@ export const Header: React.FC<HeaderProps> = ({ healthData, isLoading }) => {
           )}
         </div>
 
-        {/* User Pill & Logout */}
-        <div className="flex items-center gap-3 pl-3 border-l border-slate-800">
-          <div className="w-8 h-8 rounded-full gradient-brand flex items-center justify-center font-bold text-xs text-white shadow-md">
-            {user?.name ? user.name.substring(0, 2).toUpperCase() : 'US'}
-          </div>
-          <div className="hidden sm:block text-left">
-            <p className="text-xs font-semibold text-slate-100 leading-tight">{user?.name || 'Administrator'}</p>
-            <div className="flex items-center gap-1 mt-0.5">
-              <span className={`text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded border ${getRoleBadge(user?.role || 'admin')}`}>
-                {user?.role || 'admin'}
-              </span>
-            </div>
-          </div>
-
+        {/* User Pill Dropdown */}
+        <div className="flex items-center pl-3 border-l border-slate-800">
           <button
-            onClick={() => setIsLogoutModalOpen(true)}
-            title="Sign Out"
-            className="p-1.5 ml-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition"
+            ref={triggerRef}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            onClick={() => setIsMenuOpen((prev) => !prev)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' && !isMenuOpen) {
+                e.preventDefault();
+                setIsMenuOpen(true);
+              }
+            }}
+            className="flex items-center gap-2.5 px-2 py-1 rounded-xl hover:bg-slate-800/60 focus:outline-none focus:ring-2 focus:ring-brand-500/60 transition cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
+            <div className="w-8 h-8 rounded-full gradient-brand flex items-center justify-center font-bold text-xs text-white shadow-md shrink-0">
+              {user?.name ? user.name.substring(0, 2).toUpperCase() : 'US'}
+            </div>
+            <div className="hidden sm:block text-left">
+              <p className="text-xs font-semibold text-slate-100 leading-tight">{user?.name || 'Administrator'}</p>
+              <div className="flex items-center gap-1 mt-0.5">
+                <span className={`text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded border ${getRoleBadge(user?.role || 'admin')}`}>
+                  {user?.role || 'admin'}
+                </span>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                isMenuOpen ? 'rotate-180 text-white' : ''
+              }`}
+            />
           </button>
         </div>
       </div>
+
+      {/* User Dropdown Menu (portaled to document.body to avoid backdrop-filter clipping) */}
+      {isMenuOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label="User account menu"
+            style={{ top: `${menuPos.top}px`, right: `${menuPos.right}px` }}
+            className="fixed z-40 w-64 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden origin-top-right animate-in fade-in zoom-in-95 duration-150"
+          >
+            {/* Read-only identity header */}
+            <div className="p-3.5 bg-slate-950/60 border-b border-slate-800 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full gradient-brand flex items-center justify-center font-bold text-xs text-white shrink-0">
+                {user?.name ? user.name.substring(0, 2).toUpperCase() : 'US'}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-white truncate">{user?.name || 'Administrator'}</p>
+                <p className="text-[11px] text-slate-400 truncate">{user?.email || ''}</p>
+                <span
+                  className={`inline-block mt-1 text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded border ${getRoleBadge(
+                    user?.role || 'admin'
+                  )}`}
+                >
+                  {user?.role || 'admin'}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-1.5 space-y-0.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  onOpenProfile?.('profile');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-800/80 hover:text-white focus:outline-none focus:bg-slate-800 transition text-left"
+              >
+                <UserIcon className="w-4 h-4 text-brand-400" />
+                <span>My Profile</span>
+              </button>
+            </div>
+
+            <div className="border-t border-slate-800 p-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setIsLogoutModalOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:outline-none focus:bg-red-500/10 transition text-left"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Logout Confirmation Modal (portaled to document.body to escape header backdrop-filter containing block) */}
       {isLogoutModalOpen &&
@@ -131,7 +284,7 @@ export const Header: React.FC<HeaderProps> = ({ healthData, isLoading }) => {
                 Confirm Logout
               </h3>
               <p className="text-xs text-slate-400 mb-5">
-                Are you sure you want to log out of your WorkforceIQ session?
+                Are you sure you want to log out of your {APP_NAME} session?
               </p>
 
               <div className="flex justify-end gap-2">

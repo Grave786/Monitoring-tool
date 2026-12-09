@@ -7,8 +7,10 @@
 node_modules/
 dist/
 build/
+installer/Output/
 coverage/
 *.tsbuildinfo
+*.spec
 
 # Python virtual environments & caches
 .venv/

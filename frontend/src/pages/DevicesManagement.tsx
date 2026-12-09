@@ -1,6 +1,7 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchRegisteredDevices, updateDevicePolicy, ComputerDevice } from '../services/api';
+import { Dropdown } from '../components/common/Dropdown';
 import {
   Monitor,
   Cpu,
@@ -118,16 +119,18 @@ export const DevicesManagement: React.FC = () => {
 
                     {/* Policy Selector */}
                     <div>
-                      <select
+                      <Dropdown
+                        size="sm"
+                        align="right"
+                        ariaLabel="Device monitoring level"
                         value={device.monitoringLevel}
-                        onChange={(e) =>
-                          policyMutation.mutate({ id: device.id, level: e.target.value })
-                        }
-                        className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-200 focus:outline-none focus:border-brand-500 transition"
-                      >
-                        <option value="level_1">Level 1 (Privacy)</option>
-                        <option value="level_2">Level 2 (Full Captures)</option>
-                      </select>
+                        onChange={(level) => policyMutation.mutate({ id: device.id, level })}
+                        minMenuWidth={185}
+                        options={[
+                          { value: 'level_1', label: 'Level 1 (Privacy)' },
+                          { value: 'level_2', label: 'Level 2 (Full Captures)' },
+                        ]}
+                      />
                     </div>
                   </div>
 

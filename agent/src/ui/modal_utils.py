@@ -1,8 +1,45 @@
 import ctypes
+import os
 import platform
 import tkinter as tk
 from typing import Callable, Optional, Tuple
 import customtkinter as ctk
+from ..config.settings import resource_path
+
+
+def set_windows_app_user_model_id(app_id: str = "WorkforceIQ.Agent") -> None:
+    """Sets Windows AppUserModelID before creating windows so taskbar uses our icon."""
+    if platform.system() != "Windows":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def apply_window_icon(win: tk.Misc, logger=None) -> None:
+    """Applies assets/workforceiq.ico and re-applies after 200ms (CustomTkinter Windows override)."""
+    icon_path = resource_path("assets/workforceiq.ico")
+    if not os.path.exists(icon_path):
+        if logger is not None:
+            logger.warning(f"Application icon not found at '{icon_path}'. Continuing with default icon.")
+        return
+
+    def _set_icon():
+        try:
+            if not win.winfo_exists():
+                return
+            if platform.system() == "Windows":
+                win.iconbitmap(icon_path)
+        except Exception as exc:
+            if logger is not None:
+                logger.warning(f"Failed to set window icon '{icon_path}': {exc}")
+
+    _set_icon()
+    try:
+        win.after(200, _set_icon)
+    except Exception:
+        pass
 
 
 def enable_windows_dpi_awareness() -> None:
@@ -120,6 +157,7 @@ def configure_centered_modal(
     dialog.withdraw()
     dialog.transient(parent_win)
     dialog.resizable(False, False)
+    apply_window_icon(dialog)
 
     build_content(dialog)
     dialog.update_idletasks()

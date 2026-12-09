@@ -5,33 +5,41 @@ import customtkinter as ctk
 from typing import Optional, Dict, Any
 
 from .theme import THEME
-from .modal_utils import center_window_on_screen, enable_windows_dpi_awareness
+from .modal_utils import (
+    apply_window_icon,
+    center_window_on_screen,
+    enable_windows_dpi_awareness,
+    set_windows_app_user_model_id,
+)
 from .login_frame import LoginFrame
 from .dashboard_frame import DashboardFrame
-from ..config.settings import get_settings
+from ..config.settings import APP_WINDOW_TITLE, get_settings
 from ..config.policy import MonitoringPolicy
 from ..storage.sqlite import LocalStorage
 from ..sync.api_client import ApiClient
 from ..system.metrics import get_machine_guid
+from ..system import autostart
+from ..system.secure_store import decrypt_text, encrypt_text
 from ..utils.logger import setup_logger
 
 logger = setup_logger("AgentApp")
 
 class AgentApp(ctk.CTk):
     def __init__(self):
-        super().__init__()
-
+        set_windows_app_user_model_id("WorkforceIQ.Agent")
         enable_windows_dpi_awareness()
+        super().__init__()
 
         # Appearance configuration
         ctk.set_appearance_mode("Dark")
         ctk.set_default_color_theme("blue")
 
-        self._base_title = "WorkforceIQ Monitoring Agent"
+        self._base_title = APP_WINDOW_TITLE
         self.title(self._base_title)
         self.minsize(720, 600)
         center_window_on_screen(self, 880, 740)
         self.configure(fg_color=THEME["bg_dark"])
+        apply_window_icon(self, logger=logger)
 
         # Dependencies
         self.settings = get_settings()
@@ -63,14 +71,41 @@ class AgentApp(ctk.CTk):
         # Clean shutdown handler
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
+        # Refresh auto-start path if already enabled (handles moved exe)
+        autostart.refresh()
+
         # Initial bootstrap: check for cached user session or show login
         self._bootstrap_session()
 
+    def _load_prefilled_credentials(self) -> tuple[str, str, bool]:
+        """Loads remembered email and DPAPI-decrypted password if Remember me is enabled."""
+        remember_me = self.storage.get_metadata("remember_me") == "1"
+        if not remember_me:
+            return ("", "", False)
+        remembered_email = self.storage.get_metadata("remembered_email") or ""
+        enc_pw = self.storage.get_metadata("remembered_password_enc") or ""
+        decrypted_pw = ""
+        if enc_pw:
+            decrypted = decrypt_text(enc_pw)
+            if decrypted is None:
+                self.storage.delete_metadata("remembered_password_enc")
+            else:
+                decrypted_pw = decrypted
+        return (remembered_email, decrypted_pw, True)
+
     def _bootstrap_session(self):
-        """Checks local SQLite storage for saved user session and device pairing."""
+        """Checks Remember me preference & SQLite session; clears stale session if disabled."""
+        remember_me = self.storage.get_metadata("remember_me")
+        self.device_token = self.storage.get_metadata("device_token") or self.settings.device_token
+
+        if remember_me != "1":
+            self.storage.clear_cached_session()
+            self.storage.clear_remembered_credentials()
+            self._show_login_frame(prefilled_email="", prefilled_password="", remember_me=False)
+            return
+
         cached_user_json = self.storage.get_metadata("cached_user_profile")
         cached_org_json = self.storage.get_metadata("cached_org_profile")
-        self.device_token = self.storage.get_metadata("device_token") or self.settings.device_token
 
         if cached_user_json and cached_org_json:
             try:
@@ -81,11 +116,22 @@ class AgentApp(ctk.CTk):
                 return
             except Exception as exc:
                 logger.warning(f"Could not parse cached session: {exc}")
+                self.storage.clear_cached_session()
 
-        # Show login frame
-        self._show_login_frame()
+        remembered_email, decrypted_pw, _ = self._load_prefilled_credentials()
+        self._show_login_frame(
+            prefilled_email=remembered_email,
+            prefilled_password=decrypted_pw,
+            remember_me=True,
+        )
 
-    def _show_login_frame(self):
+    def _show_login_frame(
+        self,
+        prefilled_email: str = "",
+        prefilled_password: str = "",
+        remember_me: bool = False,
+        initial_error: str = "",
+    ):
         if self.current_frame:
             self.current_frame.destroy()
 
@@ -93,6 +139,12 @@ class AgentApp(ctk.CTk):
             master=self,
             api_client=self.client,
             on_login_success=self._on_login_success,
+            prefilled_email=prefilled_email,
+            prefilled_password=prefilled_password,
+            remember_me=remember_me,
+            app_version=self.settings.agent_version,
+            initial_error=initial_error,
+            on_clear_saved_password=lambda: self.storage.delete_metadata("remembered_password_enc"),
         )
         self.current_frame.pack(fill="both", expand=True)
 
@@ -101,15 +153,29 @@ class AgentApp(ctk.CTk):
         user_info: Dict[str, Any],
         org_info: Dict[str, Any],
         tokens: Dict[str, Any],
+        remember_me: bool = False,
+        password: str = "",
     ):
         self.current_user = user_info
         self.current_org = org_info
 
-        # Cache credentials in local storage
+        # Persist Remember me preference, email & DPAPI-encrypted password after successful login
+        if remember_me and user_info.get("email"):
+            encrypted_pw = encrypt_text(password) if password else ""
+            self.storage.save_remembered_credentials(str(user_info["email"]), encrypted_pw)
+        else:
+            self.storage.clear_remembered_credentials()
+
+        # Cache session in local storage
         self.storage.set_metadata("cached_user_profile", json.dumps(user_info))
         self.storage.set_metadata("cached_org_profile", json.dumps(org_info))
         if tokens.get("accessToken"):
             self.storage.set_metadata("access_token", tokens["accessToken"])
+
+        # Enable auto-start automatically after first successful login on this machine
+        if self.storage.get_metadata("autostart_initialized") != "1":
+            autostart.enable()
+            self.storage.set_metadata("autostart_initialized", "1")
 
         self._ensure_pairing_and_show_dashboard()
 
@@ -175,7 +241,29 @@ class AgentApp(ctk.CTk):
                 self.current_frame._on_heartbeat_settings({"settings": settings_info})
                 self.current_frame._load_today_attendance()
         else:
-            logger.warning(f"Device pairing returned error: {pair_res.get('error')}")
+            err_str = str(pair_res.get("error") or "")
+            logger.warning(f"Device pairing returned error: {err_str}")
+            lower_err = err_str.lower()
+            is_rejected = any(
+                marker in lower_err
+                for marker in ("401", "403", "404", "revoked", "inactive", "mismatch", "unrecognized", "unauthorized")
+            )
+            if is_rejected:
+                if isinstance(self.current_frame, DashboardFrame):
+                    if self.current_frame.worker and self.current_frame.worker.is_running():
+                        self.current_frame.worker.stop()
+                self.storage.clear_cached_session()
+                self.current_user = None
+                self.current_org = None
+                remembered_email, decrypted_pw, remember_me = self._load_prefilled_credentials()
+                if not remember_me:
+                    self.storage.clear_remembered_credentials()
+                self._show_login_frame(
+                    prefilled_email=remembered_email,
+                    prefilled_password=decrypted_pw,
+                    remember_me=remember_me,
+                    initial_error="Your session or device pairing was rejected by the server. Please sign in again.",
+                )
 
     def _show_dashboard_frame(self):
         if self.current_frame:
@@ -277,15 +365,20 @@ class AgentApp(ctk.CTk):
             pass
 
     def _on_logout(self):
-        """Clears cached session and displays login frame."""
+        """Clears cached session and displays login frame (preserves remembered credentials only if Remember me is ticked)."""
         logger.info("Logging out current user from agent.")
         self.set_warning_attention(False)
-        self.storage.delete_metadata("cached_user_profile")
-        self.storage.delete_metadata("cached_org_profile")
-        self.storage.delete_metadata("access_token")
+        self.storage.clear_cached_session()
+        remembered_email, decrypted_pw, remember_me = self._load_prefilled_credentials()
+        if not remember_me:
+            self.storage.clear_remembered_credentials()
         self.current_user = None
         self.current_org = None
-        self._show_login_frame()
+        self._show_login_frame(
+            prefilled_email=remembered_email,
+            prefilled_password=decrypted_pw,
+            remember_me=remember_me,
+        )
 
     def _on_close(self):
         """Gracefully terminate background workers before destroying window."""

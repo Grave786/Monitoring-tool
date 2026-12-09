@@ -4,6 +4,7 @@ import { Organisation } from '../models/Organisation.js';
 import { User } from '../models/User.js';
 import { hashPassword, generateTokenPair, verifyRefreshToken } from '../utils/auth.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
+import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { authRateLimiter } from '../middlewares/rateLimiter.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
@@ -356,6 +357,190 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
     });
   }
 });
+
+const updateProfileSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Full name must be at least 2 characters').max(80, 'Full name must be at most 80 characters').optional(),
+    department: z.string().trim().max(80).optional(),
+    designation: z.string().trim().max(80).optional(),
+  })
+  .strict();
+
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required'),
+    newPassword: z.string().min(8, 'New password must be at least 8 characters long').max(128),
+  })
+  .strict();
+
+// PATCH /me - Update authenticated user's own allowed profile fields
+authRouter.patch('/me', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const parsed = updateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: parsed.error.issues[0]?.message || 'Invalid profile update payload.',
+        errors: parsed.error.format(),
+        errorCode: 'VALIDATION_ERROR',
+      });
+      return;
+    }
+
+    const user = await User.findOne({
+      _id: req.user?.userId,
+      organisationId: req.organisationId,
+    });
+    if (!user) {
+      res.status(404).json({
+        success: false,
+        message: 'User not found.',
+        errorCode: 'USER_NOT_FOUND',
+      });
+      return;
+    }
+
+    const { name, department, designation } = parsed.data;
+    const updatedFields: string[] = [];
+    if (name !== undefined) {
+      user.name = name;
+      updatedFields.push('name');
+    }
+    if (department !== undefined) {
+      user.department = department;
+      updatedFields.push('department');
+    }
+    if (designation !== undefined) {
+      user.designation = designation;
+      updatedFields.push('designation');
+    }
+
+    await user.save();
+
+    logAuditEvent({
+      organisationId: user.organisationId,
+      userId: user._id,
+      actorName: user.name,
+      actorEmail: user.email,
+      action: 'AUTH_PROFILE_UPDATED',
+      category: 'authentication',
+      severity: 'info',
+      resourceType: 'User',
+      resourceId: user._id.toString(),
+      description: `User ${user.email} updated own profile (${updatedFields.join(', ') || 'no changes'})`,
+      details: { updatedFields },
+      req,
+    });
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully.',
+      data: {
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          department: user.department,
+          designation: user.designation,
+          status: user.status,
+          createdAt: user.createdAt,
+        },
+      },
+    });
+  } catch (error) {
+    logger.error(`Error in PATCH /auth/me: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update profile.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// POST /change-password - Authenticated user changes their own password
+authRouter.post(
+  '/change-password',
+  authRateLimiter,
+  authenticateUser,
+  tenantGuard,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          success: false,
+          message: parsed.error.issues[0]?.message || 'Invalid password change payload.',
+          errors: parsed.error.format(),
+          errorCode: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+
+      const { currentPassword, newPassword } = parsed.data;
+      if (currentPassword === newPassword) {
+        res.status(400).json({
+          success: false,
+          message: 'New password must be different from your current password.',
+          errorCode: 'PASSWORD_UNCHANGED',
+        });
+        return;
+      }
+
+      const user = await User.findOne({
+        _id: req.user?.userId,
+        organisationId: req.organisationId,
+      });
+      if (!user) {
+        res.status(404).json({
+          success: false,
+          message: 'User not found.',
+          errorCode: 'USER_NOT_FOUND',
+        });
+        return;
+      }
+
+      const isCurrentValid = await user.comparePassword(currentPassword);
+      if (!isCurrentValid) {
+        res.status(400).json({
+          success: false,
+          message: 'Current password is incorrect.',
+          errorCode: 'INVALID_CURRENT_PASSWORD',
+        });
+        return;
+      }
+
+      user.passwordHash = await hashPassword(newPassword);
+      await user.save();
+
+      logAuditEvent({
+        organisationId: user.organisationId,
+        userId: user._id,
+        actorName: user.name,
+        actorEmail: user.email,
+        action: 'AUTH_PASSWORD_CHANGED',
+        category: 'authentication',
+        severity: 'info',
+        resourceType: 'User',
+        resourceId: user._id.toString(),
+        description: `User ${user.email} changed their password`,
+        req,
+      });
+
+      res.json({
+        success: true,
+        message: 'Password changed successfully.',
+      });
+    } catch (error) {
+      logger.error(`Error in POST /auth/change-password: ${(error as Error).message}`);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to change password.',
+        errorCode: 'INTERNAL_ERROR',
+      });
+    }
+  }
+);
 
 // POST /refresh
 authRouter.post('/refresh', async (req: Request, res: Response): Promise<void> => {

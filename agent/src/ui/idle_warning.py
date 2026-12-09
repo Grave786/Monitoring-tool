@@ -2,7 +2,8 @@ import platform
 import customtkinter as ctk
 from typing import Callable, Optional
 from .theme import THEME, SPACING, RADIUS, TYPOGRAPHY
-from .modal_utils import position_bottom_right
+from .modal_utils import apply_window_icon, position_bottom_right
+from ..config.settings import APP_NAME
 
 
 def format_duration_words(seconds: float) -> str:
@@ -49,10 +50,11 @@ class IdleWarningPopup(ctk.CTkToplevel):
 
         # Never make transient to master so popup still shows when master is minimised/withdrawn
         self.withdraw()
-        self.title("WorkforceIQ - Inactivity Warning")
+        self.title(f"{APP_NAME} - Inactivity Warning")
         self.resizable(False, False)
         self.configure(fg_color=THEME["card_bg"])
         self.attributes("-topmost", True)
+        apply_window_icon(self)
         self.protocol("WM_DELETE_WINDOW", lambda: self.close("window_close"))
 
         # Prevent Enter/Space from triggering any unintended action

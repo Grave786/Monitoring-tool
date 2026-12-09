@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Dropdown } from '../components/common/Dropdown';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchUsersList,
@@ -9,7 +10,9 @@ import {
   User,
   CustomRole,
 } from '../services/api';
+
 import { useAuth } from '../context/AuthContext';
+
 import {
   Users,
   UserPlus,
@@ -253,24 +256,23 @@ export const UsersManagement: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <Filter className="w-4 h-4 text-slate-400" />
-          <select
+          <Dropdown
+            size="sm"
+            ariaLabel="Filter by role"
+            leftIcon={<Filter className="w-3.5 h-3.5 text-slate-400" />}
             value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
-            className="bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500 transition"
-          >
-            <option value="">All Roles</option>
-            <option value="admin">Admin</option>
-            <option value="hr">HR</option>
-            <option value="manager">Manager</option>
-            <option value="bda">BDA</option>
-            <option value="employee">Employee</option>
-            {customRoles.map((cr) => (
-              <option key={cr._id} value={cr.name}>
-                {cr.name}
-              </option>
-            ))}
-          </select>
+            onChange={setRoleFilter}
+            minMenuWidth={170}
+            options={[
+              { value: '', label: 'All Roles' },
+              { value: 'admin', label: 'Admin' },
+              { value: 'hr', label: 'HR' },
+              { value: 'manager', label: 'Manager' },
+              { value: 'bda', label: 'BDA' },
+              { value: 'employee', label: 'Employee' },
+              ...customRoles.map((cr) => ({ value: cr.name, label: cr.name })),
+            ]}
+          />
         </div>
       </div>
 
@@ -426,22 +428,24 @@ export const UsersManagement: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">Role</label>
-                  <select
+                  <Dropdown
+                    size="sm"
+                    ariaLabel="Select user role"
                     value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                  >
-                    <option value="employee">Employee (Level 2)</option>
-                    <option value="hr">HR (Level 1)</option>
-                    <option value="manager">Manager (Level 1)</option>
-                    <option value="bda">BDA (Level 1)</option>
-                    <option value="admin">Admin (Level 1)</option>
-                    {customRoles.map((cr) => (
-                      <option key={cr._id} value={cr.name}>
-                        {cr.name} ({cr.monitoringLevel === 'level_1' ? 'Level 1' : 'Level 2'})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setRole}
+                    className="w-full"
+                    options={[
+                      { value: 'employee', label: 'Employee (Level 2)' },
+                      { value: 'hr', label: 'HR (Level 1)' },
+                      { value: 'manager', label: 'Manager (Level 1)' },
+                      { value: 'bda', label: 'BDA (Level 1)' },
+                      { value: 'admin', label: 'Admin (Level 1)' },
+                      ...customRoles.map((cr) => ({
+                        value: cr.name,
+                        label: `${cr.name} (${cr.monitoringLevel === 'level_1' ? 'Level 1' : 'Level 2'})`,
+                      })),
+                    ]}
+                  />
                 </div>
 
                 <div>
@@ -488,8 +492,8 @@ export const UsersManagement: React.FC = () => {
                       ? 'Saving...'
                       : 'Save Changes'
                     : createMutation.isPending
-                    ? 'Creating...'
-                    : 'Create Account'}
+                      ? 'Creating...'
+                      : 'Create Account'}
                 </button>
               </div>
             </form>
@@ -538,14 +542,17 @@ export const UsersManagement: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Monitoring Level</label>
-                <select
+                <Dropdown
+                  size="sm"
+                  ariaLabel="Select monitoring level"
                   value={newRoleLevel}
-                  onChange={(e) => setNewRoleLevel(e.target.value as 'level_1' | 'level_2')}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                >
-                  <option value="level_1">Level 1 — Activity Only (No Screenshots)</option>
-                  <option value="level_2">Level 2 — Full Telemetry & Screenshots</option>
-                </select>
+                  onChange={(val) => setNewRoleLevel(val as 'level_1' | 'level_2')}
+                  className="w-full"
+                  options={[
+                    { value: 'level_1', label: 'Level 1 — Activity Only (No Screenshots)' },
+                    { value: 'level_2', label: 'Level 2 — Full Telemetry & Screenshots' },
+                  ]}
+                />
               </div>
 
               <div className="pt-2 flex justify-end gap-2">

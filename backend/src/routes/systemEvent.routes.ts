@@ -3,10 +3,11 @@ import { z } from 'zod';
 import mongoose from 'mongoose';
 import { SystemEvent, SystemEventType } from '../models/SystemEvent.js';
 import { Computer } from '../models/Computer.js';
+import { User } from '../models/User.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
-import { getServerNow, getIstStartOfDayUtc } from '../utils/istTime.js';
+import { getServerNow, getIstStartOfDayUtc, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
 export const systemEventRouter = Router();
 
@@ -153,21 +154,83 @@ systemEventRouter.post('/', async (req: Request, res: Response): Promise<void> =
   }
 });
 
+const systemEventsQuerySchema = z.object({
+  computerId: z.string().optional(),
+  userId: z.string().optional(),
+  eventType: z.string().optional(),
+  search: z.string().optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  limit: z.string().optional(),
+});
+
 // GET /api/v1/system-events - Filtered event audit log
 systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
-    const { computerId, eventType, startDate, endDate, limit = '100' } = req.query;
+    const parsedQuery = systemEventsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid system event filter parameters.',
+        errors: parsedQuery.error.format(),
+      });
+      return;
+    }
+
+    const { computerId, userId, eventType, search, from, to, startDate, endDate, limit = '100' } = parsedQuery.data;
 
     const query: Record<string, unknown> = { organisationId: orgId };
 
-    if (computerId) query.computerId = computerId;
-    if (eventType) query.eventType = eventType;
+    if (computerId && mongoose.Types.ObjectId.isValid(computerId)) query.computerId = computerId;
+    if (userId && mongoose.Types.ObjectId.isValid(userId)) query.userId = userId;
+    if (eventType) {
+      if (eventType === 'power') {
+        query.eventType = { $in: ['power_plugged', 'power_unplugged', 'battery_low'] };
+      } else {
+        query.eventType = eventType;
+      }
+    }
 
-    if (startDate && endDate) {
+    if (from || to) {
+      let range;
+      try {
+        range = parseIstDateRange(from, to, 31);
+      } catch (rangeErr) {
+        res.status(400).json({
+          success: false,
+          message: (rangeErr as Error).message,
+          errorCode: 'INVALID_DATE_RANGE',
+        });
+        return;
+      }
+      query.eventTimestamp = { $gte: range.fromUtc, $lte: range.toUtc };
+    } else if (startDate && endDate) {
       query.eventTimestamp = { $gte: new Date(String(startDate)), $lte: new Date(String(endDate)) };
     } else if (startDate) {
       query.eventTimestamp = { $gte: new Date(String(startDate)) };
+    } else {
+      const range = parseIstDateRange(undefined, undefined, 31);
+      query.eventTimestamp = { $gte: range.fromUtc, $lte: range.toUtc };
+    }
+
+    if (search && search.trim()) {
+      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
+      const matchingUsers = await User.find(
+        { organisationId: orgId, $or: [{ name: safeRegex }, { email: safeRegex }] },
+        { _id: 1 }
+      ).lean();
+      const matchedUserIds = matchingUsers.map((u) => u._id);
+      const orClauses: Record<string, unknown>[] = [
+        { eventType: safeRegex },
+        { details: safeRegex },
+      ];
+      if (matchedUserIds.length > 0) {
+        orClauses.push({ userId: { $in: matchedUserIds } });
+      }
+      query.$or = orClauses;
     }
 
     const events = await SystemEvent.find(query)
@@ -195,13 +258,59 @@ systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, r
 systemEventRouter.get('/stats', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
-    const today = getIstStartOfDayUtc();
+    const { from, to, userId, eventType, search } = req.query;
+    let fromUtc = getIstStartOfDayUtc();
+    let toUtc: Date | undefined;
+    if (from || to) {
+      try {
+        const range = parseIstDateRange(from ? String(from) : undefined, to ? String(to) : undefined, 31);
+        fromUtc = range.fromUtc;
+        toUtc = range.toUtc;
+      } catch (rangeErr) {
+        res.status(400).json({
+          success: false,
+          message: (rangeErr as Error).message,
+          errorCode: 'INVALID_DATE_RANGE',
+        });
+        return;
+      }
+    }
+
+    const tsFilter = toUtc ? { $gte: fromUtc, $lte: toUtc } : { $gte: fromUtc };
+    const baseFilter: Record<string, unknown> = { organisationId: orgId, eventTimestamp: tsFilter };
+    if (userId && mongoose.Types.ObjectId.isValid(String(userId))) {
+      baseFilter.userId = String(userId);
+    }
+    if (eventType && String(eventType).trim()) {
+      const et = String(eventType).trim();
+      if (et === 'power') {
+        baseFilter.eventType = { $in: ['power_plugged', 'power_unplugged', 'battery_low'] };
+      } else {
+        baseFilter.eventType = et;
+      }
+    }
+    if (search && String(search).trim()) {
+      const safeRegex = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
+      const matchingUsers = await User.find(
+        { organisationId: orgId, $or: [{ name: safeRegex }, { email: safeRegex }] },
+        { _id: 1 }
+      ).lean();
+      const matchedUserIds = matchingUsers.map((u) => u._id);
+      const orClauses: Record<string, unknown>[] = [
+        { eventType: safeRegex },
+        { details: safeRegex },
+      ];
+      if (matchedUserIds.length > 0) {
+        orClauses.push({ userId: { $in: matchedUserIds } });
+      }
+      baseFilter.$or = orClauses;
+    }
 
     const [startupsToday, locksToday, sleepsToday, totalEventsToday, computers] = await Promise.all([
-      SystemEvent.countDocuments({ organisationId: orgId, eventType: 'startup', eventTimestamp: { $gte: today } }),
-      SystemEvent.countDocuments({ organisationId: orgId, eventType: 'lock', eventTimestamp: { $gte: today } }),
-      SystemEvent.countDocuments({ organisationId: orgId, eventType: 'sleep', eventTimestamp: { $gte: today } }),
-      SystemEvent.countDocuments({ organisationId: orgId, eventTimestamp: { $gte: today } }),
+      SystemEvent.countDocuments({ ...baseFilter, eventType: 'startup' }),
+      SystemEvent.countDocuments({ ...baseFilter, eventType: 'lock' }),
+      SystemEvent.countDocuments({ ...baseFilter, eventType: 'sleep' }),
+      SystemEvent.countDocuments(baseFilter),
       Computer.find({ organisationId: orgId }),
     ]);
 

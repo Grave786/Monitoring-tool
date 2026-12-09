@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Sidebar } from './components/layout/Sidebar';
@@ -15,11 +15,61 @@ import { SystemMonitoringPage } from './pages/SystemMonitoringPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AuthPage } from './pages/AuthPage';
+import { ProfilePage, ProfileTab } from './pages/ProfilePage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { fetchSystemHealth } from './services/api';
+
+function normalizePath(pathname: string): string {
+  if (!pathname || pathname === '/') return '/';
+  return pathname.replace(/\/+$/, '') || '/';
+}
+
+const KNOWN_PATHS = new Set([
+  '/',
+  '/attendance',
+  '/activity-logs',
+  '/browser-activity',
+  '/screenshots',
+  '/system-monitoring',
+  '/users',
+  '/devices',
+  '/reports',
+  '/audit-logs',
+  '/settings',
+  '/profile',
+]);
 
 const AppShell: React.FC = () => {
   const { user, isLoading: authLoading } = useAuth();
-  const [currentPath, setCurrentPath] = useState<string>('/');
+  const [currentPath, setCurrentPath] = useState<string>(() => normalizePath(window.location.pathname));
+  const [profileTab, setProfileTab] = useState<ProfileTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('tab') === 'password' ? 'password' : 'profile';
+  });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const next = normalizePath(window.location.pathname);
+      setCurrentPath(next);
+      const params = new URLSearchParams(window.location.search);
+      setProfileTab(params.get('tab') === 'password' ? 'password' : 'profile');
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigate = (path: string) => {
+    const normalized = normalizePath(path);
+    if (window.location.pathname !== normalized) {
+      window.history.pushState({}, '', normalized);
+    }
+    setCurrentPath(normalized);
+  };
+
+  const openProfile = (tab: ProfileTab) => {
+    setProfileTab(tab);
+    navigate('/profile');
+  };
 
   const { data: healthData, isLoading: healthLoading, refetch } = useQuery({
     queryKey: ['system-health'],
@@ -39,10 +89,29 @@ const AppShell: React.FC = () => {
   }
 
   if (!user) {
+    if (currentPath !== '/' && currentPath !== '/login') {
+      return (
+        <NotFoundPage
+          attemptedPath={currentPath}
+          isAuthenticated={false}
+          onGoHome={() => navigate('/')}
+        />
+      );
+    }
     return <AuthPage />;
   }
 
   const renderActivePage = () => {
+    if (!KNOWN_PATHS.has(currentPath)) {
+      return (
+        <NotFoundPage
+          attemptedPath={currentPath}
+          isAuthenticated={true}
+          onGoHome={() => navigate('/')}
+        />
+      );
+    }
+
     switch (currentPath) {
       case '/attendance':
         return <AttendancePage />;
@@ -64,13 +133,22 @@ const AppShell: React.FC = () => {
         return <AuditLogsPage />;
       case '/settings':
         return <OrganisationSettingsPage />;
+      case '/profile':
+        return <ProfilePage initialTab={profileTab} onTabChange={setProfileTab} />;
       case '/':
-      default:
         return (
           <DashboardOverview
             healthData={healthData}
             isLoading={healthLoading}
             refetchHealth={() => refetch()}
+          />
+        );
+      default:
+        return (
+          <NotFoundPage
+            attemptedPath={currentPath}
+            isAuthenticated={true}
+            onGoHome={() => navigate('/')}
           />
         );
     }
@@ -79,11 +157,16 @@ const AppShell: React.FC = () => {
   return (
     <div className="flex min-h-screen bg-[#0b0f19]">
       {/* Fixed Sidebar */}
-      <Sidebar currentPath={currentPath} onNavigate={(path) => setCurrentPath(path)} />
+      <Sidebar currentPath={currentPath} onNavigate={(path) => navigate(path)} />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <Header healthData={healthData} isLoading={healthLoading} />
+        <Header
+          healthData={healthData}
+          isLoading={healthLoading}
+          currentPath={currentPath}
+          onOpenProfile={openProfile}
+        />
 
         <main className="flex-1 p-8 overflow-y-auto">
           {renderActivePage()}

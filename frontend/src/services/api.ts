@@ -176,6 +176,38 @@ export async function fetchCurrentUser() {
   return data.data;
 }
 
+export async function updateMyProfile(payload: {
+  name?: string;
+  department?: string;
+  designation?: string;
+}): Promise<{ user: User }> {
+  const response = await fetch(apiUrl('/api/v1/auth/me'), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update profile');
+  }
+  return data.data;
+}
+
+export async function changeMyPassword(payload: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  const response = await fetch(apiUrl('/api/v1/auth/change-password'), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to change password');
+  }
+}
+
 export async function fetchOrganisation() {
   const response = await fetch(apiUrl('/api/v1/organisations/current'), {
     headers: getAuthHeaders(),
@@ -360,8 +392,22 @@ export interface AttendanceTodayResponse {
   attendees: AttendanceAttendee[];
 }
 
-export async function fetchTodayAttendance(): Promise<AttendanceTodayResponse> {
-  const response = await fetch(apiUrl('/api/v1/attendance/today'), {
+export async function fetchTodayAttendance(filters?: {
+  from?: string;
+  to?: string;
+  userId?: string;
+  status?: string;
+  search?: string;
+}): Promise<AttendanceTodayResponse> {
+  const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
+  if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.search) params.set('search', filters.search);
+
+  const qs = params.toString();
+  const response = await fetch(apiUrl(qs ? `/api/v1/attendance/today?${qs}` : '/api/v1/attendance/today'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -440,10 +486,22 @@ export interface SystemEventStatsResponse {
   };
 }
 
-export async function fetchSystemEvents(filters?: { computerId?: string; eventType?: string; limit?: number }): Promise<SystemEventItem[]> {
+export async function fetchSystemEvents(filters?: {
+  from?: string;
+  to?: string;
+  userId?: string;
+  computerId?: string;
+  eventType?: string;
+  search?: string;
+  limit?: number;
+}): Promise<SystemEventItem[]> {
   const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
+  if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.computerId) params.set('computerId', filters.computerId);
   if (filters?.eventType) params.set('eventType', filters.eventType);
+  if (filters?.search) params.set('search', filters.search);
   if (filters?.limit) params.set('limit', String(filters.limit));
 
   const response = await fetch(apiUrl(`/api/v1/system-events?${params.toString()}`), {
@@ -456,8 +514,22 @@ export async function fetchSystemEvents(filters?: { computerId?: string; eventTy
   return data.data;
 }
 
-export async function fetchSystemEventStats(): Promise<SystemEventStatsResponse> {
-  const response = await fetch(apiUrl('/api/v1/system-events/stats'), {
+export async function fetchSystemEventStats(filters?: {
+  from?: string;
+  to?: string;
+  userId?: string;
+  eventType?: string;
+  search?: string;
+}): Promise<SystemEventStatsResponse> {
+  const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
+  if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.eventType) params.set('eventType', filters.eventType);
+  if (filters?.search) params.set('search', filters.search);
+
+  const qs = params.toString();
+  const response = await fetch(apiUrl(qs ? `/api/v1/system-events/stats?${qs}` : '/api/v1/system-events/stats'), {
     headers: getAuthHeaders(),
   });
   const data = await response.json();
@@ -517,10 +589,35 @@ export interface AppActivityTimelineItem {
   };
 }
 
-export async function fetchTodayAppActivity(date?: string, userId?: string): Promise<TodayAppActivityResponse> {
+export async function fetchTodayAppActivity(
+  dateOrFilters?:
+    | string
+    | {
+        from?: string;
+        to?: string;
+        date?: string;
+        userId?: string;
+        category?: string;
+        isProductive?: string;
+        search?: string;
+      },
+  userId?: string
+): Promise<TodayAppActivityResponse> {
   const params = new URLSearchParams();
-  if (date) params.set('date', date);
-  if (userId) params.set('userId', userId);
+  if (typeof dateOrFilters === 'string') {
+    params.set('date', dateOrFilters);
+    if (userId) params.set('userId', userId);
+  } else if (dateOrFilters) {
+    if (dateOrFilters.from) params.set('from', dateOrFilters.from);
+    if (dateOrFilters.to) params.set('to', dateOrFilters.to);
+    if (dateOrFilters.date) params.set('date', dateOrFilters.date);
+    if (dateOrFilters.userId) params.set('userId', dateOrFilters.userId);
+    if (dateOrFilters.category) params.set('category', dateOrFilters.category);
+    if (dateOrFilters.isProductive) params.set('isProductive', dateOrFilters.isProductive);
+    if (dateOrFilters.search) params.set('search', dateOrFilters.search);
+  } else if (userId) {
+    params.set('userId', userId);
+  }
 
   const response = await fetch(apiUrl(`/api/v1/app-activity/today?${params.toString()}`), {
     headers: getAuthHeaders(),
@@ -532,11 +629,25 @@ export async function fetchTodayAppActivity(date?: string, userId?: string): Pro
   return data.data;
 }
 
-export async function fetchAppActivityTimeline(filters?: { userId?: string; processName?: string; category?: string; date?: string; limit?: number }): Promise<AppActivityTimelineItem[]> {
+export async function fetchAppActivityTimeline(filters?: {
+  from?: string;
+  to?: string;
+  userId?: string;
+  processName?: string;
+  category?: string;
+  isProductive?: string;
+  search?: string;
+  date?: string;
+  limit?: number;
+}): Promise<AppActivityTimelineItem[]> {
   const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
   if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.processName) params.set('processName', filters.processName);
   if (filters?.category) params.set('category', filters.category);
+  if (filters?.isProductive) params.set('isProductive', filters.isProductive);
+  if (filters?.search) params.set('search', filters.search);
   if (filters?.date) params.set('date', filters.date);
   if (filters?.limit) params.set('limit', String(filters.limit));
 
@@ -594,10 +705,35 @@ export interface TodayBrowserActivityResponse {
   browserBreakdown: BrowserBreakdownItem[];
 }
 
-export async function fetchTodayBrowserActivity(date?: string, userId?: string): Promise<TodayBrowserActivityResponse> {
+export async function fetchTodayBrowserActivity(
+  dateOrFilters?:
+    | string
+    | {
+        from?: string;
+        to?: string;
+        date?: string;
+        userId?: string;
+        category?: string;
+        browser?: string;
+        search?: string;
+      },
+  userId?: string
+): Promise<TodayBrowserActivityResponse> {
   const params = new URLSearchParams();
-  if (date) params.set('date', date);
-  if (userId) params.set('userId', userId);
+  if (typeof dateOrFilters === 'string') {
+    params.set('date', dateOrFilters);
+    if (userId) params.set('userId', userId);
+  } else if (dateOrFilters) {
+    if (dateOrFilters.from) params.set('from', dateOrFilters.from);
+    if (dateOrFilters.to) params.set('to', dateOrFilters.to);
+    if (dateOrFilters.date) params.set('date', dateOrFilters.date);
+    if (dateOrFilters.userId) params.set('userId', dateOrFilters.userId);
+    if (dateOrFilters.category) params.set('category', dateOrFilters.category);
+    if (dateOrFilters.browser) params.set('browser', dateOrFilters.browser);
+    if (dateOrFilters.search) params.set('search', dateOrFilters.search);
+  } else if (userId) {
+    params.set('userId', userId);
+  }
 
   const response = await fetch(apiUrl(`/api/v1/browser-activity/today?${params.toString()}`), {
     headers: getAuthHeaders(),
@@ -610,6 +746,8 @@ export async function fetchTodayBrowserActivity(date?: string, userId?: string):
 }
 
 export async function fetchBrowserActivityTimeline(filters?: {
+  from?: string;
+  to?: string;
   userId?: string;
   date?: string;
   category?: string;
@@ -618,6 +756,8 @@ export async function fetchBrowserActivityTimeline(filters?: {
   limit?: number;
 }): Promise<BrowserDomainItem[]> {
   const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
   if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.date) params.set('date', filters.date);
   if (filters?.category) params.set('category', filters.category);
@@ -679,6 +819,8 @@ export interface ScreenshotsResponse {
 
 export async function fetchScreenshots(filters?: {
   userId?: string;
+  from?: string;
+  to?: string;
   date?: string;
   processName?: string;
   search?: string;
@@ -687,6 +829,8 @@ export async function fetchScreenshots(filters?: {
 }): Promise<ScreenshotsResponse> {
   const params = new URLSearchParams();
   if (filters?.userId) params.set('userId', filters.userId);
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
   if (filters?.date) params.set('date', filters.date);
   if (filters?.processName) params.set('processName', filters.processName);
   if (filters?.search) params.set('search', filters.search);
@@ -804,16 +948,22 @@ export interface EmployeeReport {
 }
 
 export async function fetchReportSummary(filters?: {
+  from?: string;
+  to?: string;
   startDate?: string;
   endDate?: string;
   userId?: string;
   department?: string;
+  search?: string;
 }): Promise<ReportSummary> {
   const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
   if (filters?.startDate) params.set('startDate', filters.startDate);
   if (filters?.endDate) params.set('endDate', filters.endDate);
   if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.department) params.set('department', filters.department);
+  if (filters?.search) params.set('search', filters.search);
 
   const response = await fetch(apiUrl(`/api/v1/reports/summary?${params.toString()}`), {
     headers: getAuthHeaders(),
@@ -826,8 +976,11 @@ export async function fetchReportSummary(filters?: {
 }
 
 export async function fetchEmployeeReports(filters?: {
+  from?: string;
+  to?: string;
   startDate?: string;
   endDate?: string;
+  userId?: string;
   department?: string;
   role?: string;
   search?: string;
@@ -835,8 +988,11 @@ export async function fetchEmployeeReports(filters?: {
   limit?: number;
 }): Promise<{ data: EmployeeReport[]; pagination: { total: number; page: number; limit: number; totalPages: number } }> {
   const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
   if (filters?.startDate) params.set('startDate', filters.startDate);
   if (filters?.endDate) params.set('endDate', filters.endDate);
+  if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.department) params.set('department', filters.department);
   if (filters?.role) params.set('role', filters.role);
   if (filters?.search) params.set('search', filters.search);
@@ -858,15 +1014,23 @@ export async function fetchEmployeeReports(filters?: {
 
 export async function exportReportCSV(filters: {
   type: 'timesheets' | 'employees' | 'applications' | 'browsing';
+  from?: string;
+  to?: string;
   startDate?: string;
   endDate?: string;
+  userId?: string;
   department?: string;
+  search?: string;
 }): Promise<void> {
   const params = new URLSearchParams();
   params.set('type', filters.type);
+  if (filters.from) params.set('from', filters.from);
+  if (filters.to) params.set('to', filters.to);
   if (filters.startDate) params.set('startDate', filters.startDate);
   if (filters.endDate) params.set('endDate', filters.endDate);
+  if (filters.userId) params.set('userId', filters.userId);
   if (filters.department) params.set('department', filters.department);
+  if (filters.search) params.set('search', filters.search);
 
   const response = await fetch(apiUrl(`/api/v1/reports/export/csv?${params.toString()}`), {
     headers: getAuthHeaders(),
@@ -882,7 +1046,9 @@ export async function exportReportCSV(filters: {
   const a = document.createElement('a');
   a.style.display = 'none';
   a.href = url;
-  a.download = `workforce-report-${filters.type}-${filters.startDate || 'all'}-to-${filters.endDate || 'now'}.csv`;
+  const fromStr = filters.from || filters.startDate || 'all';
+  const toStr = filters.to || filters.endDate || 'now';
+  a.download = `${filters.type}_${fromStr}_to_${toStr}.csv`;
   document.body.appendChild(a);
   a.click();
   window.URL.revokeObjectURL(url);

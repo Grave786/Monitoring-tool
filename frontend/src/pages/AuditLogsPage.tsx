@@ -22,6 +22,7 @@ import {
   exportAuditLogsCSV,
   AuditLogItem,
 } from '../services/api';
+import { Dropdown } from '../components/common/Dropdown';
 
 export const AuditLogsPage: React.FC = () => {
   const [category, setCategory] = useState<string>('all');
@@ -255,42 +256,44 @@ export const AuditLogsPage: React.FC = () => {
           </div>
 
           {/* Category Filter */}
-          <div className="flex items-center gap-2 bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-800">
-            <Filter className="w-3.5 h-3.5 text-slate-500" />
-            <select
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
-                setPage(1);
-              }}
-              className="bg-transparent border-0 text-slate-200 focus:outline-none focus:ring-0 text-xs p-0 cursor-pointer"
-            >
-              <option value="all" className="bg-slate-900">All Categories</option>
-              <option value="authentication" className="bg-slate-900">Authentication</option>
-              <option value="user_management" className="bg-slate-900">User Management</option>
-              <option value="policy" className="bg-slate-900">Monitoring Policy</option>
-              <option value="device" className="bg-slate-900">Devices & Agents</option>
-              <option value="monitoring" className="bg-slate-900">Data Access & Export</option>
-              <option value="security" className="bg-slate-900">Security & Hardening</option>
-            </select>
-          </div>
+          <Dropdown
+            size="sm"
+            ariaLabel="Filter by audit category"
+            leftIcon={<Filter className="w-3.5 h-3.5 text-slate-400" />}
+            value={category}
+            onChange={(val) => {
+              setCategory(val);
+              setPage(1);
+            }}
+            minMenuWidth={185}
+            options={[
+              { value: 'all', label: 'All Categories' },
+              { value: 'authentication', label: 'Authentication' },
+              { value: 'user_management', label: 'User Management' },
+              { value: 'policy', label: 'Monitoring Policy' },
+              { value: 'device', label: 'Devices & Agents' },
+              { value: 'monitoring', label: 'Data Access & Export' },
+              { value: 'security', label: 'Security & Hardening' },
+            ]}
+          />
 
           {/* Severity Filter */}
-          <div className="flex items-center gap-2 bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-800">
-            <select
-              value={severity}
-              onChange={(e) => {
-                setSeverity(e.target.value);
-                setPage(1);
-              }}
-              className="bg-transparent border-0 text-slate-200 focus:outline-none focus:ring-0 text-xs p-0 cursor-pointer"
-            >
-              <option value="all" className="bg-slate-900">All Severities</option>
-              <option value="info" className="bg-slate-900">Info</option>
-              <option value="warning" className="bg-slate-900">Warning</option>
-              <option value="critical" className="bg-slate-900">Critical</option>
-            </select>
-          </div>
+          <Dropdown
+            size="sm"
+            ariaLabel="Filter by severity"
+            value={severity}
+            onChange={(val) => {
+              setSeverity(val);
+              setPage(1);
+            }}
+            minMenuWidth={150}
+            options={[
+              { value: 'all', label: 'All Severities' },
+              { value: 'info', label: 'Info' },
+              { value: 'warning', label: 'Warning' },
+              { value: 'critical', label: 'Critical' },
+            ]}
+          />
         </div>
 
         {/* Date Filter */}

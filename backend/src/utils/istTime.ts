@@ -48,3 +48,42 @@ export function getIstStartOfDayUtc(date: Date = new Date()): Date {
   const istDate = getIstDateString(date);
   return new Date(`${istDate}T00:00:00.000+05:30`);
 }
+
+export function parseIstDateRange(
+  fromInput?: string,
+  toInput?: string,
+  maxDays: number = 31
+): { from: string; to: string; fromUtc: Date; toUtc: Date } {
+  const todayIst = getIstDateString();
+  const from = fromInput || todayIst;
+  const to = toInput || fromInput || todayIst;
+
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRegex.test(from) || !dateRegex.test(to)) {
+    throw new Error('Dates must be in YYYY-MM-DD format.');
+  }
+
+  const fromUtc = new Date(`${from}T00:00:00.000+05:30`);
+  const toUtc = new Date(`${to}T23:59:59.999+05:30`);
+
+  if (Number.isNaN(fromUtc.getTime()) || Number.isNaN(toUtc.getTime())) {
+    throw new Error('Invalid date provided.');
+  }
+  if (from > to) {
+    throw new Error('"from" date must be less than or equal to "to" date.');
+  }
+  if (from > todayIst || to > todayIst) {
+    throw new Error('Future dates are not allowed.');
+  }
+
+  const diffDays = Math.floor((toUtc.getTime() - fromUtc.getTime()) / (24 * 60 * 60 * 1000)) + 1;
+  if (diffDays > maxDays) {
+    throw new Error(`Date range cannot exceed ${maxDays} days.`);
+  }
+
+  return { from, to, fromUtc, toUtc };
+}
+
+export function escapeRegex(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

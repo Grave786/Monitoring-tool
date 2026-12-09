@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { HealthResponse } from '../services/api';
+import { APP_DISPLAY_NAME } from '../constants/brand';
 
 interface DashboardOverviewProps {
   healthData?: HealthResponse;
@@ -37,7 +38,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               Phase 1: Architecture & Foundation Active
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight">
-              Multi-Organisation Workforce Monitoring
+              Multi-Organisation {APP_DISPLAY_NAME}
             </h1>
             <p className="text-sm text-slate-400 mt-2 max-w-2xl leading-relaxed">
               Enterprise platform foundation running with independent tenant data isolation, 

@@ -8,7 +8,7 @@ import { User } from '../models/User.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
-import { getServerNow, getIstDateString, getIstHoursAndMinutes } from '../utils/istTime.js';
+import { getServerNow, getIstDateString, getIstHoursAndMinutes, parseIstDateRange } from '../utils/istTime.js';
 
 export const attendanceRouter = Router();
 
@@ -197,19 +197,70 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
   }
 });
 
-// GET /api/v1/attendance/today - Live attendance summary for organization
+const todayAttendanceQuerySchema = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  userId: z.string().optional(),
+  status: z.enum(['present', 'half_day', 'absent']).optional(),
+  search: z.string().optional(),
+});
+
+// GET /api/v1/attendance/today - Live & filtered attendance summary for organization
 attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
-    const today = getIstDateString();
+    const parsedQuery = todayAttendanceQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid attendance filter parameters.',
+        errors: parsedQuery.error.format(),
+      });
+      return;
+    }
 
-    const records = await Attendance.find({
+    const { from, to, userId, status, search } = parsedQuery.data;
+    let range;
+    try {
+      range = parseIstDateRange(from, to, 31);
+    } catch (rangeErr) {
+      res.status(400).json({
+        success: false,
+        message: (rangeErr as Error).message,
+        errorCode: 'INVALID_DATE_RANGE',
+      });
+      return;
+    }
+
+    const filter: Record<string, unknown> = {
       organisationId: orgId,
-      date: today,
-    })
+      date: range.from === range.to ? range.from : { $gte: range.from, $lte: range.to },
+    };
+
+    if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+      filter.userId = userId;
+    }
+    if (status) {
+      filter.status = status;
+    }
+
+    const rawRecords = await Attendance.find(filter)
       .populate('userId', 'name email role department designation')
       .populate('computerId', 'computerName osPlatform monitoringLevel')
-      .sort({ clockIn: 1 });
+      .sort({ date: -1, clockIn: 1 });
+
+    const trimmedSearch = search?.trim().toLowerCase() || '';
+    const records = trimmedSearch
+      ? rawRecords.filter((r) => {
+          const u = r.userId as unknown as { name?: string; email?: string } | null;
+          const c = r.computerId as unknown as { computerName?: string } | null;
+          return (
+            (u?.name && u.name.toLowerCase().includes(trimmedSearch)) ||
+            (u?.email && u.email.toLowerCase().includes(trimmedSearch)) ||
+            (c?.computerName && c.computerName.toLowerCase().includes(trimmedSearch))
+          );
+        })
+      : rawRecords;
 
     let totalActiveCount = 0;
     let totalIdleCount = 0;
@@ -251,7 +302,9 @@ attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Reques
     res.json({
       success: true,
       data: {
-        date: today,
+        date: range.from === range.to ? range.from : `${range.from} to ${range.to}`,
+        from: range.from,
+        to: range.to,
         summary: {
           totalPresent: records.length,
           currentlyActive: totalActiveCount,

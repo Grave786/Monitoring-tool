@@ -1,6 +1,20 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { fetchTodayAttendance, AttendanceAttendee } from '../services/api';
+import {
+  FilterResetButton,
+  TableSearchInput,
+  FilterEmptyState,
+  FilterErrorBanner,
+  getDaysInRange,
+  useDebouncedValue,
+  useSharedFilters,
+} from '../components/common/FilterBar';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import { EmployeeSelect } from '../components/common/EmployeeSelect';
+import { Dropdown } from '../components/common/Dropdown';
 import {
   CalendarCheck,
   Clock,
@@ -9,18 +23,39 @@ import {
   PlayCircle,
   TrendingUp,
   RefreshCw,
-  Search,
   CheckCircle2,
   Monitor,
 } from 'lucide-react';
 
 export const AttendancePage: React.FC = () => {
-  const [search, setSearch] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
+  const [status, setStatus] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ['attendance-today'],
-    queryFn: fetchTodayAttendance,
+  const debouncedSearch = useDebouncedValue(search, 400);
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    getDaysInRange(sharedFilters.from, sharedFilters.to) <= 31;
+
+  const handleResetAll = () => {
+    resetSharedFilters();
+    setStatus('');
+    setSearch('');
+  };
+
+  const { data, isLoading, refetch, isFetching, error } = useQuery({
+    queryKey: ['attendance-today', sharedFilters.from, sharedFilters.to, sharedFilters.userId, status, debouncedSearch],
+    queryFn: () =>
+      fetchTodayAttendance({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+        userId: sharedFilters.userId || undefined,
+        status: status || undefined,
+        search: debouncedSearch || undefined,
+      }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
     refetchInterval: 8000, // Poll every 8s
   });
 
@@ -32,20 +67,7 @@ export const AttendancePage: React.FC = () => {
   };
 
   const attendees = data?.attendees || [];
-
-  const filteredAttendees = attendees.filter((a: AttendanceAttendee) => {
-    const matchesSearch =
-      !search ||
-      a.user?.name.toLowerCase().includes(search.toLowerCase()) ||
-      a.user?.email.toLowerCase().includes(search.toLowerCase());
-    const matchesDept = !departmentFilter || a.user?.department === departmentFilter;
-    return matchesSearch && matchesDept;
-  });
-
-  // Extract unique departments
-  const departments = Array.from(
-    new Set(attendees.map((a: AttendanceAttendee) => a.user?.department).filter(Boolean))
-  );
+  const filteredAttendees = attendees;
 
   const formatSeconds = (totalSeconds: number) => {
     const hours = Math.floor(totalSeconds / 3600);
@@ -68,26 +90,45 @@ export const AttendancePage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-            <CalendarCheck className="w-5 h-5 text-brand-400" />
-            Attendance & Activity Session Tracker
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Continuous session calculation, login/logout timestamps, and active vs inactive time breakdown.
-          </p>
-        </div>
+      <PageHeader
+        icon={<CalendarCheck className="w-6 h-6" />}
+        title="Attendance & Activity Session Tracker"
+        description="Continuous session calculation, login/logout timestamps, and active vs inactive time breakdown."
+      />
 
-        <button
-          onClick={() => refetch()}
-          disabled={isFetching}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white hover:bg-slate-700 transition disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
-          {isFetching ? 'Refreshing...' : 'Refresh Attendance'}
-        </button>
-      </div>
+      {/* Filter Toolbar */}
+      <FilterToolbar
+        actions={
+          <>
+            <FilterResetButton onReset={handleResetAll} />
+
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-xs font-medium text-slate-300 hover:text-white transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
+              {isFetching ? 'Refreshing...' : 'Refresh Attendance'}
+            </button>
+          </>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          onChange={({ from, to, preset }) =>
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }))
+          }
+        />
+        <EmployeeSelect
+          value={sharedFilters.userId}
+          onChange={(userId) => setSharedFilters((prev) => ({ ...prev, userId }))}
+        />
+      </FilterToolbar>
+
+      <FilterErrorBanner error={error} onRetry={() => refetch()} />
 
       {/* Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -150,37 +191,35 @@ export const AttendancePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4 flex flex-col sm:flex-row gap-3 items-center justify-between backdrop-blur-sm">
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            placeholder="Search attendee by name or email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 bg-slate-950/80 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-500 transition"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
-            value={departmentFilter}
-            onChange={(e) => setDepartmentFilter(e.target.value)}
-            className="bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500 transition"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d: any) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
       {/* Attendance Timesheet Table */}
       <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl overflow-hidden backdrop-blur-sm shadow-xl">
+        <div className="p-4 border-b border-slate-800/80 bg-slate-950/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-300">
+              Attendance Sessions ({filteredAttendees.length})
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Dropdown
+              size="sm"
+              ariaLabel="Filter by attendance status"
+              value={status}
+              onChange={setStatus}
+              minMenuWidth={150}
+              options={[
+                { value: '', label: 'All Statuses' },
+                { value: 'present', label: 'Present' },
+                { value: 'half_day', label: 'Half Day' },
+                { value: 'absent', label: 'Absent' },
+              ]}
+            />
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search employee name, email, or computer..."
+            />
+          </div>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead className="bg-slate-950/70 border-b border-slate-800/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -203,8 +242,8 @@ export const AttendancePage: React.FC = () => {
                 </tr>
               ) : filteredAttendees.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
-                    No attendance records for today matching filters.
+                  <td colSpan={7}>
+                    <FilterEmptyState onReset={handleResetAll} />
                   </td>
                 </tr>
               ) : (
