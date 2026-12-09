@@ -337,4 +337,33 @@ class ApiClient:
             logger.error(f"Fetch my today attendance failed: {exc}")
             return {"success": False, "error": self._friendly_error(exc)}
 
+    def logout(
+        self,
+        device_token: str = "",
+        organisation_id: str = "",
+        access_token: Optional[str] = None,
+        reason: str = "sign_out",
+        timeout: float = 3.0,
+    ) -> Dict[str, Any]:
+        """Notifies backend of explicit app sign-out without blocking or raising."""
+        url = f"{self.base_url}/auth/logout"
+        headers: Dict[str, str] = {}
+        if device_token:
+            headers["X-Device-Token"] = str(device_token)
+        if organisation_id:
+            headers["X-Organisation-Id"] = str(organisation_id)
+        if access_token:
+            headers["Authorization"] = f"Bearer {access_token}"
+
+        try:
+            with httpx.Client(timeout=httpx.Timeout(timeout, connect=timeout)) as client:
+                response = client.post(url, json={"reason": reason}, headers=headers)
+                if response.status_code >= 400:
+                    logger.info(f"Agent logout notification returned HTTP {response.status_code}")
+                    return {"success": False, "error": f"HTTP {response.status_code}"}
+                return response.json()
+        except Exception as exc:
+            logger.info(f"Agent logout notification skipped/failed: {type(exc).__name__}")
+            return {"success": False, "error": self._friendly_error(exc)}
+
 

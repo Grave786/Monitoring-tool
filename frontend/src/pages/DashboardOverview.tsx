@@ -1,264 +1,710 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
-  Server,
-  Database,
-  Terminal,
-  ShieldCheck,
-  CheckCircle,
-  HardDrive,
-  Layers,
-  ArrowRight,
+  LayoutDashboard,
+  Users,
+  Wifi,
+  Clock,
+  Activity,
+  TrendingUp,
+  PauseCircle,
   RefreshCw,
+  CalendarCheck,
+  AppWindow,
+  Globe,
+  Cpu,
+  Camera,
+  ArrowRight,
+  AlertTriangle,
+  FileBarChart2,
 } from 'lucide-react';
-import { HealthResponse } from '../services/api';
-import { APP_DISPLAY_NAME } from '../constants/brand';
+import { fetchDashboardSummary, getScreenshotImageUrl } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { PageHeader } from '../components/common/PageHeader';
+import { FilterToolbar } from '../components/common/FilterToolbar';
+import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import {
+  formatDateRangeLabel,
+  formatShortIstDate,
+  getDaysInRange,
+  useSharedFilters,
+} from '../components/common/FilterBar';
 
 interface DashboardOverviewProps {
-  healthData?: HealthResponse;
-  isLoading: boolean;
-  refetchHealth: () => void;
+  onNavigate?: (path: string) => void;
 }
 
-export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
-  healthData,
-  isLoading,
-  refetchHealth,
-}) => {
-  const dbConnected = healthData?.data?.database?.connected ?? false;
-  const isHealthy = healthData?.data?.status === 'healthy';
+function getIstGreeting(): string {
+  const hourStr = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date());
+  const hour = parseInt(hourStr, 10);
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function formatDuration(totalSeconds: number): string {
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+}
+
+function formatIstTime12h(iso?: string): string {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(dt);
+}
+
+const SectionSkeleton: React.FC<{ rows?: number }> = ({ rows = 4 }) => (
+  <div className="space-y-3 animate-pulse" aria-busy="true" aria-label="Loading section">
+    {Array.from({ length: rows }).map((_, i) => (
+      <div key={i} className="h-9 rounded-lg bg-slate-800/60" />
+    ))}
+  </div>
+);
+
+const SectionEmpty: React.FC = () => (
+  <div className="py-8 text-center text-xs text-slate-400">
+    No activity recorded for this period
+  </div>
+);
+
+export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate }) => {
+  const { user, organisation } = useAuth();
+  const [sharedFilters, setSharedFilters] = useSharedFilters();
+  const [isTabVisible, setIsTabVisible] = useState(
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setIsTabVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  const isRangeValid =
+    Boolean(sharedFilters.from && sharedFilters.to) &&
+    sharedFilters.from <= sharedFilters.to &&
+    getDaysInRange(sharedFilters.from, sharedFilters.to) <= 31;
+
+  const {
+    data,
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['dashboard-summary', sharedFilters.from, sharedFilters.to],
+    queryFn: () =>
+      fetchDashboardSummary({
+        from: sharedFilters.from,
+        to: sharedFilters.to,
+      }),
+    enabled: isRangeValid,
+    placeholderData: keepPreviousData,
+    refetchInterval: isTabVisible ? 60000 : false,
+  });
+
+  const firstName = (user?.name || 'there').trim().split(/\s+/)[0];
+  const greeting = getIstGreeting();
+  const rangeLabel = formatDateRangeLabel(
+    sharedFilters.from,
+    sharedFilters.to,
+    sharedFilters.preset
+  );
+
+  const kpis = data?.kpis ?? {
+    presentCount: 0,
+    totalEmployees: 0,
+    onlineDevicesCount: 0,
+    lateOrHalfDayCount: 0,
+    totalActiveSeconds: 0,
+    averageProductivity: 0,
+    idleShare: 0,
+  };
+
+  const chartData = data?.attendanceChart ?? [];
+  const maxChartTotal = Math.max(
+    1,
+    ...chartData.map((d) => d.present + d.halfDay + d.absent)
+  );
+
+  const topApps = data?.topApplications ?? [];
+  const maxAppSec = Math.max(1, ...topApps.map((a) => a.totalSeconds));
+
+  const categories = data?.categoryBreakdown ?? [];
+  const prodSec = categories.filter((c) => c.isProductive).reduce((s, c) => s + c.totalSeconds, 0);
+  const nonProdSec = categories.filter((c) => !c.isProductive).reduce((s, c) => s + c.totalSeconds, 0);
+  const totalCatSec = prodSec + nonProdSec;
+
+  const topDomains = data?.topDomains ?? [];
+  const maxDomainSec = Math.max(1, ...topDomains.map((d) => d.totalSeconds));
+
+  const canViewReports = ['admin', 'manager', 'hr'].includes(user?.role || '');
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
-      {/* Welcome Banner */}
-      <div className="relative overflow-hidden rounded-2xl glass-panel p-8 border border-brand-500/20 bg-gradient-to-r from-slate-900 via-slate-900/90 to-brand-950/40">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/20 text-brand-400 text-xs font-semibold mb-3">
-              <span className="w-2 h-2 rounded-full bg-brand-400 animate-pulse"></span>
-              Phase 1: Architecture & Foundation Active
-            </div>
-            <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight">
-              Multi-Organisation {APP_DISPLAY_NAME}
-            </h1>
-            <p className="text-sm text-slate-400 mt-2 max-w-2xl leading-relaxed">
-              Enterprise platform foundation running with independent tenant data isolation, 
-              Node.js + Express API, MongoDB multi-tenant storage, and modular Windows Python agent.
-            </p>
-          </div>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        icon={<LayoutDashboard className="w-6 h-6" />}
+        title={`${greeting}, ${firstName}`}
+        description={`${organisation?.name || 'Organisation'} overview • ${rangeLabel} (${sharedFilters.from} to ${sharedFilters.to} IST)`}
+      />
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => refetchHealth()}
-              disabled={isLoading}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700/80 border border-slate-700 text-slate-200 text-xs font-semibold transition-all shadow-sm active:scale-95"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              Test Diagnostics
-            </button>
-            <div className="px-4 py-2.5 rounded-xl bg-brand-600/20 border border-brand-500/40 text-brand-300 text-xs font-semibold">
-              v1.0.0 Foundation
-            </div>
-          </div>
-        </div>
-      </div>
+      <FilterToolbar
+        actions={
+          <button
+            type="button"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
+            {isFetching ? 'Refreshing...' : 'Refresh'}
+          </button>
+        }
+      >
+        <DateRangeFilter
+          from={sharedFilters.from}
+          to={sharedFilters.to}
+          preset={sharedFilters.preset}
+          onChange={({ from, to, preset }) =>
+            setSharedFilters((prev) => ({ ...prev, from, to, preset }))
+          }
+        />
+      </FilterToolbar>
 
-      {/* Core Infrastructure Health Grid */}
-      <div>
-        <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400 mb-4 flex items-center gap-2">
-          <HardDrive className="w-4 h-4 text-brand-400" />
-          Platform Foundation Status
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {/* Backend API */}
-          <div className="glass-panel rounded-xl p-5 border border-slate-800 hover:border-slate-700 transition-all">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Backend API</span>
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                <Server className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <p className="text-lg font-bold text-white">Express TypeScript</p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                <span className="text-xs text-emerald-400 font-medium">
-                  {isHealthy ? 'Port 5000 Online' : 'Connecting...'}
-                </span>
-              </div>
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-between text-[11px] text-slate-400 font-mono">
-              <span>Node.js: {healthData?.data?.system?.nodeVersion || 'v20.x'}</span>
-              <span>Uptime: {healthData?.data?.uptimeSeconds ?? 0}s</span>
-            </div>
-          </div>
-
-          {/* MongoDB */}
-          <div className="glass-panel rounded-xl p-5 border border-slate-800 hover:border-slate-700 transition-all">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Database Engine</span>
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                dbConnected 
-                  ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400' 
-                  : 'bg-amber-500/10 border border-amber-500/20 text-amber-400'
-              }`}>
-                <Database className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <p className="text-lg font-bold text-white">MongoDB Community</p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className={`w-2 h-2 rounded-full ${dbConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}></span>
-                <span className={`text-xs font-medium ${dbConnected ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {dbConnected ? 'Connected (State: 1)' : 'Connecting...'}
-                </span>
-              </div>
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-between text-[11px] text-slate-400 font-mono">
-              <span>Host: {healthData?.data?.database?.host || '127.0.0.1'}</span>
-              <span>DB: {healthData?.data?.database?.databaseName || 'monitoring_platform'}</span>
-            </div>
-          </div>
-
-          {/* Windows Python Agent */}
-          <div className="glass-panel rounded-xl p-5 border border-slate-800 hover:border-slate-700 transition-all">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Windows Agent</span>
-              <div className="w-8 h-8 rounded-lg bg-brand-500/10 border border-brand-500/20 flex items-center justify-center text-brand-400">
-                <Terminal className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <p className="text-lg font-bold text-white">Python 3.13 Runtime</p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="w-2 h-2 rounded-full bg-brand-400"></span>
-                <span className="text-xs text-brand-300 font-medium">Modular Architecture</span>
-              </div>
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-between text-[11px] text-slate-400 font-mono">
-              <span>Queue: SQLite Local</span>
-              <span>Sync: REST / HTTPX</span>
-            </div>
-          </div>
-
-          {/* Multi-Tenancy Isolation */}
-          <div className="glass-panel rounded-xl p-5 border border-slate-800 hover:border-slate-700 transition-all">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Tenant Isolation</span>
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-                <Layers className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <p className="text-lg font-bold text-white">Strict Scoping</p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="w-2 h-2 rounded-full bg-indigo-400"></span>
-                <span className="text-xs text-indigo-300 font-medium">Tenant Boundary Guard</span>
-              </div>
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-between text-[11px] text-slate-400 font-mono">
-              <span>Architecture: Multi-Tenant</span>
-              <span>Token: JWT Scoped</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Architecture Traceability & Anti-Surveillance Banner */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 glass-panel rounded-2xl p-6 border border-slate-800">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              Phase 1 Deliverables & Verification
-            </h2>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono">
-              Ready for Phase 2
+      {error && (
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-red-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>
+              Unable to load dashboard summary ({error instanceof Error ? error.message : 'Request failed'}).
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white hover:bg-slate-800"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
-          <div className="space-y-3">
-            {[
-              {
-                title: 'Backend API Service & MongoDB Connection',
-                detail: 'Configured with TypeScript, Helmet, Morgan, Winston structured logging, and health routes.',
-                status: 'Verified',
-              },
-              {
-                title: 'Windows Python 3.13 Agent Foundation',
-                detail: 'Installed modular architecture with SQLite queue, settings model, and HTTPX client.',
-                status: 'Verified',
-              },
-              {
-                title: 'Frontend Admin Dashboard Shell',
-                detail: 'Vite + React + Tailwind CSS with dark enterprise aesthetics, health telemetry, and tenant shell.',
-                status: 'Verified',
-              },
-              {
-                title: 'Requirement Traceability & Architecture Specs',
-                detail: 'docs/REQUIREMENTS.md tracking REQ-001 through REQ-035 and docs/ARCHITECTURE.md created.',
-                status: 'Verified',
-              },
-            ].map((item, idx) => (
-              <div
-                key={idx}
-                className="flex items-start justify-between p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/80"
-              >
-                <div className="flex items-start gap-3">
-                  <CheckCircle className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
-                  <div>
-                    <h3 className="text-xs font-semibold text-slate-200">{item.title}</h3>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{item.detail}</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-mono">
-                  {item.status}
-                </span>
-              </div>
-            ))}
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4">
+          <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+            <span>Present</span>
+            <Users className="w-4 h-4 text-brand-400" />
           </div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {isLoading ? '—' : kpis.presentCount}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">
+            of {kpis.totalEmployees} active {kpis.totalEmployees === 1 ? 'member' : 'members'}
+          </p>
         </div>
 
-        {/* Privacy & Compliance Guardrails Card */}
-        <div className="glass-panel rounded-2xl p-6 border border-slate-800 flex flex-col justify-between">
-          <div>
-            <div className="w-10 h-10 rounded-xl bg-brand-500/10 border border-brand-500/20 flex items-center justify-center text-brand-400 mb-4">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <h2 className="text-sm font-bold text-white tracking-wide">Privacy & Anti-Surveillance Guardrails</h2>
-            <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-              Designed exclusively for lawful workplace workforce management. Strictly enforces zero keylogging, zero credential capture, and transparent monitoring policy rules.
-            </p>
-
-            <ul className="mt-4 space-y-2 text-xs text-slate-300">
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-brand-400"></span>
-                <span>No arbitrary keystroke logging</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-brand-400"></span>
-                <span>No credential or password capture</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-brand-400"></span>
-                <span>Policy-controlled screenshots</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-brand-400"></span>
-                <span>Audit logged administrative actions</span>
-              </li>
-            </ul>
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4">
+          <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+            <span>Currently Online</span>
+            <Wifi className="w-4 h-4 text-emerald-400" />
           </div>
+          <div className="mt-2 text-2xl font-bold text-emerald-400">
+            {isLoading ? '—' : kpis.onlineDevicesCount}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Active heartbeat (5m)</p>
+        </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-800">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Next Step:</span>
-              <span className="text-brand-400 font-semibold flex items-center gap-1">
-                Phase 2: Multi-Tenancy & Auth <ArrowRight className="w-3.5 h-3.5" />
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4">
+          <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+            <span>Late / Half-Day</span>
+            <AlertTriangle className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-amber-400">
+            {isLoading ? '—' : kpis.lateOrHalfDayCount}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Flagged in period</p>
+        </div>
+
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4">
+          <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+            <span>Total Active Time</span>
+            <Clock className="w-4 h-4 text-sky-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {isLoading ? '—' : formatDuration(kpis.totalActiveSeconds)}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Tracked keyboard/mouse</p>
+        </div>
+
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4">
+          <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+            <span>Productivity</span>
+            <TrendingUp className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {isLoading ? '—' : `${kpis.averageProductivity}%`}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Average score</p>
+        </div>
+
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4">
+          <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+            <span>Idle Share</span>
+            <PauseCircle className="w-4 h-4 text-purple-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-purple-300">
+            {isLoading ? '—' : `${kpis.idleShare}%`}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Of total logged time</p>
+        </div>
+      </div>
+
+      {/* Attendance Overview */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <CalendarCheck className="w-4 h-4 text-brand-400" />
+              7-Day Attendance Overview
+            </h2>
+            <div className="flex items-center gap-3 text-[11px] text-slate-400">
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Present
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" /> Half Day
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-slate-700" /> Absent
               </span>
             </div>
           </div>
+
+          {isLoading ? (
+            <SectionSkeleton rows={4} />
+          ) : chartData.length === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div
+              role="img"
+              aria-label="7-day attendance breakdown chart showing present, half day, and absent counts"
+              className="grid grid-cols-7 gap-2 items-end h-44 pt-4"
+            >
+              {chartData.map((day) => {
+                const pH = Math.round((day.present / maxChartTotal) * 100);
+                const hH = Math.round((day.halfDay / maxChartTotal) * 100);
+                const aH = Math.round((day.absent / maxChartTotal) * 100);
+                return (
+                  <div
+                    key={day.date}
+                    className="flex flex-col items-center gap-2 h-full justify-end"
+                    title={`${day.date}: ${day.present} present, ${day.halfDay} half day, ${day.absent} absent`}
+                  >
+                    <div className="w-full max-w-[32px] flex flex-col justify-end h-32 rounded-md overflow-hidden bg-slate-950/60 border border-slate-800/70">
+                      {aH > 0 && <div style={{ height: `${aH}%` }} className="bg-slate-700/70 w-full" />}
+                      {hH > 0 && <div style={{ height: `${hH}%` }} className="bg-amber-500 w-full" />}
+                      {pH > 0 && <div style={{ height: `${pH}%` }} className="bg-emerald-500 w-full" />}
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      {formatShortIstDate(day.date)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
+
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5 flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-bold text-white">Today&apos;s Attendance</h2>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('/attendance')}
+              className="text-xs text-brand-400 hover:text-brand-300 inline-flex items-center gap-1"
+            >
+              View all <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+
+          {isLoading ? (
+            <SectionSkeleton rows={4} />
+          ) : (data?.todayAttendance?.length ?? 0) === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="space-y-2 overflow-y-auto max-h-56 pr-1">
+              {data!.todayAttendance.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/70 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-slate-100 truncate">{item.userName}</p>
+                    <p className="text-[11px] text-slate-400 font-mono">
+                      In: {formatIstTime12h(item.clockIn)} IST
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize border shrink-0 ${
+                      item.status === 'present'
+                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                        : item.status === 'half_day'
+                        ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                        : 'bg-red-500/10 text-red-400 border-red-500/30'
+                    }`}
+                  >
+                    {item.status.replace('_', ' ')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Activity Insights */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Top Applications */}
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <AppWindow className="w-4 h-4 text-brand-400" />
+              Top Applications
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('/activity-logs')}
+              className="text-xs text-brand-400 hover:text-brand-300 inline-flex items-center gap-1"
+            >
+              View all <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          {isLoading ? (
+            <SectionSkeleton rows={4} />
+          ) : topApps.length === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="space-y-3">
+              {topApps.slice(0, 5).map((app) => (
+                <div key={app.processName} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-200 truncate">{app.appName}</span>
+                    <span className="font-mono text-slate-400 shrink-0">
+                      {formatDuration(app.totalSeconds)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        app.isProductive ? 'bg-emerald-500' : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${Math.round((app.totalSeconds / maxAppSec) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Category Breakdown */}
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2 mb-4">
+            <Activity className="w-4 h-4 text-emerald-400" />
+            Productivity Breakdown
+          </h2>
+          {isLoading ? (
+            <SectionSkeleton rows={4} />
+          ) : totalCatSec === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="text-emerald-400 font-medium">
+                    Productive ({Math.round((prodSec / totalCatSec) * 100)}%)
+                  </span>
+                  <span className="text-amber-400 font-medium">
+                    Non-productive ({Math.round((nonProdSec / totalCatSec) * 100)}%)
+                  </span>
+                </div>
+                <div
+                  role="img"
+                  aria-label="Productive versus non-productive time split"
+                  className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden flex"
+                >
+                  <div
+                    className="bg-emerald-500 h-full"
+                    style={{ width: `${Math.round((prodSec / totalCatSec) * 100)}%` }}
+                  />
+                  <div
+                    className="bg-amber-500 h-full"
+                    style={{ width: `${Math.round((nonProdSec / totalCatSec) * 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {categories.slice(0, 5).map((cat) => (
+                  <div key={cat.category} className="flex items-center justify-between text-xs">
+                    <span className="capitalize text-slate-300">{cat.category}</span>
+                    <span className="font-mono text-slate-400">{formatDuration(cat.totalSeconds)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Top Websites */}
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Globe className="w-4 h-4 text-sky-400" />
+              Top Websites
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('/browser-activity')}
+              className="text-xs text-brand-400 hover:text-brand-300 inline-flex items-center gap-1"
+            >
+              View all <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          {isLoading ? (
+            <SectionSkeleton rows={4} />
+          ) : topDomains.length === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="space-y-3">
+              {topDomains.slice(0, 5).map((d) => (
+                <div key={d.domain} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-200 truncate">{d.domain}</span>
+                    <span className="font-mono text-slate-400 shrink-0">
+                      {formatDuration(d.totalSeconds)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-sky-500"
+                      style={{ width: `${Math.round((d.totalSeconds / maxDomainSec) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Live Status & Recent Events */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2 mb-4">
+            <Wifi className="w-4 h-4 text-emerald-400" />
+            Live Workstation Status
+          </h2>
+          {isLoading ? (
+            <SectionSkeleton rows={3} />
+          ) : (data?.liveStatus?.length ?? 0) === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+              {data!.liveStatus.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-lg bg-slate-950/60 border border-slate-800/70 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          item.isCurrentlyActive ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span className="font-semibold text-white truncate">{item.userName}</span>
+                      <span className="text-[11px] text-slate-400 truncate">({item.computerName})</span>
+                    </div>
+                    {item.activeWindow && (
+                      <p className="text-[11px] text-slate-400 truncate mt-1">{item.activeWindow}</p>
+                    )}
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`text-[10px] font-semibold uppercase ${
+                        item.isCurrentlyActive ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    >
+                      {item.isCurrentlyActive ? 'Active' : 'Idle'}
+                    </span>
+                    <p className="text-[10px] text-slate-400 font-mono">
+                      {formatIstTime12h(item.lastSeenAt)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-brand-400" />
+              Recent System Events
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('/system-monitoring')}
+              className="text-xs text-brand-400 hover:text-brand-300 inline-flex items-center gap-1"
+            >
+              View all <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          {isLoading ? (
+            <SectionSkeleton rows={3} />
+          ) : (data?.recentEvents?.length ?? 0) === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {data!.recentEvents.map((evt) => (
+                <div
+                  key={evt._id}
+                  className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/70 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-medium text-slate-200 capitalize">
+                      {evt.eventType.replace(/_/g, ' ')}
+                    </span>
+                    <span className="text-slate-400 ml-2 truncate">
+                      {evt.userId?.name || evt.computerId?.computerName || ''}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                    {formatIstTime12h(evt.eventTimestamp)} IST
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Recent Screenshots (Admin & Manager only) */}
+      {data?.permissions?.canViewScreenshots && (
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Camera className="w-4 h-4 text-cyan-400" />
+              Latest Screenshots
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('/screenshots')}
+              className="text-xs text-brand-400 hover:text-brand-300 inline-flex items-center gap-1"
+            >
+              View all <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          {isLoading ? (
+            <SectionSkeleton rows={2} />
+          ) : (data?.recentScreenshots?.length ?? 0) === 0 ? (
+            <SectionEmpty />
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {data!.recentScreenshots.map((s) => {
+                const imgSrc = s.publicUrl || s.signedUrl || getScreenshotImageUrl(s._id);
+                return (
+                  <button
+                    key={s._id}
+                    type="button"
+                    onClick={() => onNavigate?.('/screenshots')}
+                    className="group rounded-lg overflow-hidden bg-slate-950 border border-slate-800 hover:border-cyan-500/50 text-left transition"
+                  >
+                    <div className="aspect-video bg-slate-900 overflow-hidden">
+                      <img
+                        src={imgSrc}
+                        alt={s.activeWindow || 'Captured screenshot'}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </div>
+                    <div className="p-2">
+                      <p className="text-[11px] font-medium text-slate-200 truncate">
+                        {s.userId?.name || 'Employee'}
+                      </p>
+                      <p className="text-[10px] text-slate-400 font-mono">
+                        {formatIstTime12h(s.timestamp)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Quick Links */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate?.('/users')}
+          className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-brand-500/40 text-left transition flex items-center justify-between"
+        >
+          <span className="text-xs font-semibold text-white flex items-center gap-2">
+            <Users className="w-4 h-4 text-brand-400" /> Employees
+          </span>
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate?.('/attendance')}
+          className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-brand-500/40 text-left transition flex items-center justify-between"
+        >
+          <span className="text-xs font-semibold text-white flex items-center gap-2">
+            <CalendarCheck className="w-4 h-4 text-emerald-400" /> Attendance
+          </span>
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate?.('/activity-logs')}
+          className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-brand-500/40 text-left transition flex items-center justify-between"
+        >
+          <span className="text-xs font-semibold text-white flex items-center gap-2">
+            <Activity className="w-4 h-4 text-sky-400" /> Activity Logs
+          </span>
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+        </button>
+        {canViewReports && (
+          <button
+            type="button"
+            onClick={() => onNavigate?.('/reports')}
+            className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-brand-500/40 text-left transition flex items-center justify-between"
+          >
+            <span className="text-xs font-semibold text-white flex items-center gap-2">
+              <FileBarChart2 className="w-4 h-4 text-purple-400" /> Reports
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+        )}
       </div>
     </div>
   );

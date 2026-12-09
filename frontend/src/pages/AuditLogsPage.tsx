@@ -24,6 +24,15 @@ import {
 } from '../services/api';
 import { Dropdown } from '../components/common/Dropdown';
 
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  AUTH_LOGIN_SUCCESS: 'App Login',
+  AUTH_LOGIN_FAILED: 'Login Failed',
+  AUTH_LOGOUT: 'App Logout',
+  AGENT_APP_STARTED: 'Agent App Started',
+  DEVICE_PAIRED: 'Device Paired',
+  ATTENDANCE_EXPORTED: 'Attendance Exported',
+};
+
 export const AuditLogsPage: React.FC = () => {
   const [category, setCategory] = useState<string>('all');
   const [severity, setSeverity] = useState<string>('all');
@@ -137,7 +146,7 @@ export const AuditLogsPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider mb-1">
             <ScrollText className="w-4 h-4" />
-            <span>Phase 12 • Regulatory Compliance & Anti-Tampering</span>
+            <span>Regulatory Compliance & Anti-Tampering</span>
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">Enterprise Administrative Audit Trails</h1>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -382,7 +391,14 @@ export const AuditLogsPage: React.FC = () => {
                           {log.category.replace('_', ' ')}
                         </span>
                         <p className="font-mono text-[11px] font-semibold text-slate-300">
-                          {log.action}
+                          {AUDIT_ACTION_LABELS[log.action] ? (
+                            <>
+                              <span className="font-sans text-slate-100 mr-1.5">{AUDIT_ACTION_LABELS[log.action]}</span>
+                              <span className="text-[10px] text-slate-500">({log.action})</span>
+                            </>
+                          ) : (
+                            log.action
+                          )}
                         </p>
                       </div>
                     </td>

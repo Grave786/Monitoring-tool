@@ -228,7 +228,7 @@ export const ScreenshotsPage: React.FC = () => {
             <ShieldCheck className="w-4 h-4 text-sky-400" />
           </div>
           <div className="text-xl font-bold text-white tracking-tight">Level 2 Active</div>
-          <div className="text-[11px] text-slate-500 mt-1">Interval: 300s (REQ-010)</div>
+          <div className="text-[11px] text-slate-500 mt-1">Interval: 300s</div>
         </div>
 
         {/* Storage Isolation */}
@@ -238,7 +238,7 @@ export const ScreenshotsPage: React.FC = () => {
             <CheckCircle2 className="w-4 h-4 text-purple-400" />
           </div>
           <div className="text-xl font-bold text-purple-400 tracking-tight">Isolated Scope</div>
-          <div className="text-[11px] text-slate-500 mt-1">Token-guarded delivery (REQ-034)</div>
+          <div className="text-[11px] text-slate-500 mt-1">Token-guarded delivery</div>
         </div>
       </div>
 
@@ -299,7 +299,7 @@ export const ScreenshotsPage: React.FC = () => {
         /* Visual Cards Grid View */
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {screenshots.map((s) => {
-            const employeeName = s.userId?.name || 'Vishesh Sharma';
+            const employeeName = s.userId?.name || 'Employee';
             const imageUrl = s.publicUrl || s.signedUrl || getScreenshotImageUrl(s._id);
 
             return (
@@ -372,7 +372,7 @@ export const ScreenshotsPage: React.FC = () => {
         /* Timeline Filmstrip View */
         <div className="space-y-3">
           {screenshots.map((s) => {
-            const employeeName = s.userId?.name || 'Vishesh Sharma';
+            const employeeName = s.userId?.name || 'Employee';
             const imageUrl = s.publicUrl || s.signedUrl || getScreenshotImageUrl(s._id);
 
             return (

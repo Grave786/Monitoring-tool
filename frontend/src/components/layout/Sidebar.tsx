@@ -85,7 +85,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
         </div>
         <div>
           <h1 className="font-bold text-sm tracking-wide text-white leading-tight">{APP_NAME}</h1>
-          <span className="text-[10px] font-semibold tracking-wider uppercase text-brand-400">Multi-Tenant Platform</span>
+          <span className="text-[10px] font-semibold tracking-wider uppercase text-brand-400">Workforce Monitoring</span>
         </div>
       </div>
 
@@ -142,8 +142,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
             {organisation?.name ? organisation.name.substring(0, 2).toUpperCase() : 'MT'}
           </div>
           <div className="overflow-hidden">
-            <p className="text-xs font-semibold text-slate-200 truncate">{organisation?.name || 'Acme Corporation'}</p>
-            <p className="text-[10px] text-slate-400 truncate">Tenant: {organisation?.slug || 'acme-corp'}</p>
+            <p className="text-xs font-semibold text-slate-200 truncate">{organisation?.name || 'Organisation'}</p>
+            <p className="text-[10px] text-slate-400 truncate">Tenant: {organisation?.slug || 'default'}</p>
           </div>
         </div>
       </div>

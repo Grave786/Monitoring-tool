@@ -331,7 +331,7 @@ export const BrowserMonitoringPage: React.FC = () => {
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-semibold text-sky-300">Privacy Safeguards Enforced (REQ-SEC-01 – REQ-SEC-04)</div>
+            <div className="text-xs font-semibold text-sky-300">Privacy Safeguards Enforced</div>
             <div className="text-xs text-slate-400 mt-0.5">
               Tracking captures only root domains and window titles. Query parameter credentials, internal DOM cookies, and keystrokes are strictly discarded.
             </div>
@@ -453,9 +453,6 @@ export const BrowserMonitoringPage: React.FC = () => {
                 <div>
                   <div className="text-sm font-semibold text-white flex items-center gap-2">
                     Google Chrome
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 font-mono">
-                      REQ-017
-                    </span>
                   </div>
                   <div className="text-xs text-slate-400 mt-0.5">
                     {chromeStats.count} unique domain session(s)
@@ -491,9 +488,6 @@ export const BrowserMonitoringPage: React.FC = () => {
                 <div>
                   <div className="text-sm font-semibold text-white flex items-center gap-2">
                     Microsoft Edge
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-300 font-mono">
-                      REQ-018
-                    </span>
                   </div>
                   <div className="text-xs text-slate-400 mt-0.5">
                     {edgeStats.count} unique domain session(s)
@@ -722,7 +716,7 @@ export const BrowserMonitoringPage: React.FC = () => {
                             </div>
                             <div>
                               <div className="font-medium text-white">{employeeName}</div>
-                              <div className="text-[10px] text-slate-500">{item.userId?.email || 'staff@acme.com'}</div>
+                              <div className="text-[10px] text-slate-500">{item.userId?.email || ''}</div>
                             </div>
                           </div>
                         </td>

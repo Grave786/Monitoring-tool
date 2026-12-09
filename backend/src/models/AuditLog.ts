@@ -22,10 +22,12 @@ export type AuditAction =
   | 'DEVICE_PAIRED'
   | 'DEVICE_POLICY_CHANGED'
   | 'DEVICE_REVOKED'
+  | 'AGENT_APP_STARTED'
   // Monitoring & Telemetry Data
   | 'SCREENSHOT_VIEWED'
   | 'SCREENSHOT_DELETED'
   | 'REPORT_EXPORTED'
+  | 'ATTENDANCE_EXPORTED'
   // Security & Compliance
   | 'SECURITY_RATE_LIMIT_EXCEEDED'
   | 'SECURITY_TENANT_VIOLATION'

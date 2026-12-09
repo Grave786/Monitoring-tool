@@ -9,6 +9,8 @@ import { authenticateDevice } from '../middlewares/deviceAuth.middleware.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { AuditLog } from '../models/AuditLog.js';
+import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 
 export const agentRouter = Router();
@@ -66,6 +68,8 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
 
     // Check assigned user if email provided
     let assignedUserId = undefined;
+    let assignedUserName: string | undefined;
+    let assignedUserEmailResolved: string | undefined;
     let monitoringLevel = targetOrg.settings?.defaultMonitoringLevel || 'level_1';
 
     if (assignedUserEmail) {
@@ -75,6 +79,8 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
       });
       if (user) {
         assignedUserId = user._id;
+        assignedUserName = user.name;
+        assignedUserEmailResolved = user.email;
         // Built-in role policy mapping: HR, Manager, BDA -> Level 1; Employee, Admin -> Level 2
         if (['hr', 'manager', 'bda'].includes(user.role)) {
           monitoringLevel = 'level_1';
@@ -117,6 +123,40 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
       if (assignedUserId) computer.assignedUserId = assignedUserId;
       if (monitoringLevel) computer.monitoringLevel = monitoringLevel;
       await computer.save();
+    }
+
+    // Record AGENT_APP_STARTED at most once per 10 minutes per user and computer
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const throttleQuery: Record<string, unknown> = {
+      organisationId: targetOrg._id,
+      action: 'AGENT_APP_STARTED',
+      resourceId: computer._id.toString(),
+      createdAt: { $gte: tenMinutesAgo },
+    };
+    if (assignedUserId) {
+      throttleQuery.userId = assignedUserId;
+    }
+    const recentlyLogged = await AuditLog.exists(throttleQuery);
+    if (!recentlyLogged) {
+      void logAuditEvent({
+        organisationId: targetOrg._id,
+        userId: assignedUserId,
+        actorName: assignedUserName || computerName,
+        actorEmail: assignedUserEmailResolved || assignedUserEmail?.toLowerCase(),
+        action: 'AGENT_APP_STARTED',
+        category: 'authentication',
+        severity: 'info',
+        resourceType: 'Computer',
+        resourceId: computer._id.toString(),
+        description: `Desktop agent started on '${computerName}'`,
+        details: {
+          source: 'agent',
+          computerId: computer._id.toString(),
+          computerName,
+          agentVersion,
+        },
+        req,
+      });
     }
 
     res.status(200).json({

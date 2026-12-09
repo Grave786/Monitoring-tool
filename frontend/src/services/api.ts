@@ -124,6 +124,84 @@ const getAuthHeaders = (): HeadersInit => {
   };
 };
 
+export interface DashboardSummaryResponse {
+  range: { from: string; to: string; todayIst: string };
+  scope: 'organisation' | 'self';
+  permissions: { canViewScreenshots: boolean; isOrgWide: boolean };
+  kpis: {
+    presentCount: number;
+    totalEmployees: number;
+    onlineDevicesCount: number;
+    lateOrHalfDayCount: number;
+    totalActiveSeconds: number;
+    averageProductivity: number;
+    idleShare: number;
+  };
+  attendanceChart: {
+    date: string;
+    present: number;
+    halfDay: number;
+    absent: number;
+  }[];
+  todayAttendance: {
+    id: string;
+    userName: string;
+    userEmail: string;
+    department: string;
+    clockIn: string;
+    status: 'present' | 'half_day' | 'absent';
+  }[];
+  topApplications: {
+    processName: string;
+    appName: string;
+    category: string;
+    isProductive: boolean;
+    totalSeconds: number;
+  }[];
+  categoryBreakdown: {
+    category: string;
+    isProductive: boolean;
+    totalSeconds: number;
+  }[];
+  topDomains: {
+    domain: string;
+    browserName: string;
+    category: string;
+    isProductive: boolean;
+    totalSeconds: number;
+  }[];
+  liveStatus: {
+    id: string;
+    userName: string;
+    userEmail: string;
+    computerName: string;
+    isCurrentlyActive: boolean;
+    activeWindow: string;
+    lastSeenAt: string;
+  }[];
+  recentEvents: SystemEventItem[];
+  recentScreenshots: ScreenshotItem[];
+}
+
+export async function fetchDashboardSummary(filters?: {
+  from?: string;
+  to?: string;
+}): Promise<DashboardSummaryResponse> {
+  const params = new URLSearchParams();
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
+  const qs = params.toString();
+  const response = await fetch(
+    apiUrl(qs ? `/api/v1/dashboard/summary?${qs}` : '/api/v1/dashboard/summary'),
+    { headers: getAuthHeaders() }
+  );
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch dashboard summary');
+  }
+  return data.data;
+}
+
 export async function fetchSystemHealth(): Promise<HealthResponse> {
   const response = await fetch(apiUrl('/api/v1/health'));
   if (!response.ok) {
@@ -413,6 +491,164 @@ export async function fetchTodayAttendance(filters?: {
   const data = await response.json();
   if (!response.ok || !data.success) {
     throw new Error(data.message || 'Failed to fetch attendance summary');
+  }
+  return data.data;
+}
+
+export interface MonthlyAttendanceSummaryRow {
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+  workingDaysInMonth: number;
+  daysPresent: number;
+  halfDays: number;
+  absentDays: number;
+  lateCount: number;
+  earlyLogoutCount: number;
+  firstLoginDate: string;
+  firstLoginTime: string;
+  lastLogoutDate: string;
+  lastLogoutTime: string;
+  missingLogoutDays: number;
+  nextDayLogoutDays: number;
+  totalWorkSeconds: number;
+  totalWorkFormatted: string;
+  totalWorkHours: number;
+  totalActiveSeconds: number;
+  totalActiveFormatted: string;
+  totalActiveHours: number;
+  totalIdleSeconds: number;
+  totalIdleFormatted: string;
+  totalIdleHours: number;
+  avgDailyActiveSeconds: number;
+  avgDailyActiveFormatted: string;
+  idlePercentage: number;
+  averageProductivity: number;
+  averageClockInIst: string;
+  averageClockOutIst: string;
+}
+
+export interface MonthlyAttendanceDailyRow {
+  date: string;
+  dateFormatted: string;
+  dayName: string;
+  userId: string;
+  employeeName: string;
+  employeeEmail: string;
+  status: 'Present' | 'Half Day' | 'Absent' | 'Week Off';
+  loginDate: string;
+  loginTime: string;
+  loginTimeDisplay: string;
+  logoutDate: string;
+  logoutTime: string;
+  logoutTimeDisplay: string;
+  logoutStatus: 'Logged out' | 'Not recorded' | 'Still active' | 'Next day' | '';
+  firstLoginTime?: string;
+  lastLogoutTime?: string;
+  sessionCount?: number;
+  appLogoutStatus?: string;
+  clockInIst: string;
+  clockOutIst: string;
+  sessionDuration: number;
+  sessionDurationFormatted: string;
+  totalDurationSeconds: number;
+  totalDurationFormatted: string;
+  totalDurationHours: number;
+  activeSeconds: number;
+  activeFormatted: string;
+  activeHours: number;
+  idleSeconds: number;
+  idleFormatted: string;
+  idleHours: number;
+  idlePercentage: number;
+  productivityScore: number;
+  isLate: boolean;
+  isEarlyLogout: boolean;
+}
+
+export interface MonthlyAttendanceLoginRow {
+  employeeName: string;
+  employeeEmail: string;
+  event: string;
+  eventDate: string;
+  eventTime: string;
+  timeIst: string;
+  source: string;
+  ipAddress: string;
+}
+
+export interface MonthlyAttendanceSessionRow {
+  userId: string;
+  employee: string;
+  email: string;
+  source: 'agent' | 'web';
+  startDate: string;
+  startTime: string;
+  startType: 'Login' | 'App started';
+  endDate: string;
+  endTime: string;
+  endType: 'Signed out' | 'Auto sign-out' | 'Session expired' | 'Not closed';
+  duration: string;
+  lastActivityTime: string;
+}
+
+export interface MonthlyAttendanceReportResponse {
+  meta: {
+    organisationName: string;
+    month: string;
+    generatedAtIst: string;
+    generatedBy: string;
+    shiftSettings: {
+      shiftStart: string;
+      lateAfter: string;
+      earlyBefore: string;
+      shiftEnd: string;
+    };
+    weekOffDays: string[];
+    truncated: boolean;
+    hasAttendanceRecords: boolean;
+  };
+  summary: MonthlyAttendanceSummaryRow[];
+  daily: MonthlyAttendanceDailyRow[];
+  sessions: MonthlyAttendanceSessionRow[];
+  loginHistory: MonthlyAttendanceLoginRow[];
+}
+
+export async function logoutUser(
+  reason: 'sign_out' | 'session_expired' | 'auto_inactivity' | 'app_closed' = 'sign_out'
+): Promise<void> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 1500);
+  try {
+    await fetch(apiUrl('/api/v1/auth/logout'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ reason }),
+      signal: controller.signal,
+    });
+  } catch {
+    // Never block or fail web logout if the request errors or times out
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function fetchMonthlyAttendanceReport(filters: {
+  month: string;
+  userId?: string;
+}): Promise<MonthlyAttendanceReportResponse> {
+  const params = new URLSearchParams();
+  params.set('month', filters.month);
+  if (filters.userId) params.set('userId', filters.userId);
+
+  const response = await fetch(
+    apiUrl(`/api/v1/attendance/monthly-report?${params.toString()}`),
+    { headers: getAuthHeaders() }
+  );
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to generate monthly attendance report');
   }
   return data.data;
 }

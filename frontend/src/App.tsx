@@ -15,29 +15,31 @@ import { SystemMonitoringPage } from './pages/SystemMonitoringPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AuthPage } from './pages/AuthPage';
+import { LandingPage } from './pages/LandingPage';
 import { ProfilePage, ProfileTab } from './pages/ProfilePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { fetchSystemHealth } from './services/api';
+import { APP_NAME } from './constants/brand';
 
 function normalizePath(pathname: string): string {
   if (!pathname || pathname === '/') return '/';
   return pathname.replace(/\/+$/, '') || '/';
 }
 
-const KNOWN_PATHS = new Set([
-  '/',
-  '/attendance',
-  '/activity-logs',
-  '/browser-activity',
-  '/screenshots',
-  '/system-monitoring',
-  '/users',
-  '/devices',
-  '/reports',
-  '/audit-logs',
-  '/settings',
-  '/profile',
-]);
+const PAGE_TITLES: Record<string, string> = {
+  '/': 'Dashboard',
+  '/attendance': 'Attendance',
+  '/activity-logs': 'Activity Logs',
+  '/browser-activity': 'Web & Browsers',
+  '/screenshots': 'Screenshots',
+  '/system-monitoring': 'System Monitoring',
+  '/users': 'Employees & Users',
+  '/devices': 'Computers & Agents',
+  '/reports': 'Reports',
+  '/audit-logs': 'Audit Logs',
+  '/settings': 'Organisation Settings',
+  '/profile': 'My Profile',
+};
 
 const AppShell: React.FC = () => {
   const { user, isLoading: authLoading } = useAuth();
@@ -47,21 +49,50 @@ const AppShell: React.FC = () => {
     return params.get('tab') === 'password' ? 'password' : 'profile';
   });
 
+  const [authTab, setAuthTab] = useState<'login' | 'register'>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('mode') === 'register' || params.get('tab') === 'register' ? 'register' : 'login';
+  });
+
   useEffect(() => {
     const handlePopState = () => {
       const next = normalizePath(window.location.pathname);
       setCurrentPath(next);
       const params = new URLSearchParams(window.location.search);
       setProfileTab(params.get('tab') === 'password' ? 'password' : 'profile');
+      setAuthTab(params.get('mode') === 'register' || params.get('tab') === 'register' ? 'register' : 'login');
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  useEffect(() => {
+    if (user && currentPath === '/login') {
+      window.history.replaceState({}, '', '/');
+      setCurrentPath('/');
+    }
+  }, [user, currentPath]);
+
+  useEffect(() => {
+    if (user && PAGE_TITLES[currentPath]) {
+      document.title = `${PAGE_TITLES[currentPath]} | ${APP_NAME}`;
+    } else if (!user && currentPath === '/login') {
+      document.title = `${authTab === 'register' ? 'Register' : 'Sign in'} | ${APP_NAME}`;
+    }
+  }, [user, currentPath, authTab]);
+
   const navigate = (path: string) => {
-    const normalized = normalizePath(path);
-    if (window.location.pathname !== normalized) {
-      window.history.pushState({}, '', normalized);
+    const [rawPathname, rawSearch] = path.split('?');
+    const normalized = normalizePath(rawPathname);
+    const fullUrl = rawSearch ? `${normalized}?${rawSearch}` : normalized;
+    if (window.location.pathname + window.location.search !== fullUrl) {
+      window.history.pushState({}, '', fullUrl);
+    }
+    if (rawSearch) {
+      const params = new URLSearchParams(rawSearch);
+      setAuthTab(params.get('mode') === 'register' || params.get('tab') === 'register' ? 'register' : 'login');
+    } else {
+      setAuthTab('login');
     }
     setCurrentPath(normalized);
   };
@@ -89,20 +120,34 @@ const AppShell: React.FC = () => {
   }
 
   if (!user) {
-    if (currentPath !== '/' && currentPath !== '/login') {
+    if (currentPath === '/') {
       return (
-        <NotFoundPage
-          attemptedPath={currentPath}
-          isAuthenticated={false}
-          onGoHome={() => navigate('/')}
+        <LandingPage
+          onSignIn={() => navigate('/login')}
+          onRegister={() => navigate('/login?mode=register')}
         />
       );
     }
-    return <AuthPage />;
+    if (currentPath === '/login') {
+      return (
+        <AuthPage
+          initialTab={authTab}
+          onModeChange={(mode) => navigate(mode === 'register' ? '/login?mode=register' : '/login')}
+          onBackHome={() => navigate('/')}
+        />
+      );
+    }
+    return (
+      <NotFoundPage
+        attemptedPath={currentPath}
+        isAuthenticated={false}
+        onGoHome={() => navigate('/')}
+      />
+    );
   }
 
   const renderActivePage = () => {
-    if (!KNOWN_PATHS.has(currentPath)) {
+    if (!PAGE_TITLES[currentPath]) {
       return (
         <NotFoundPage
           attemptedPath={currentPath}
@@ -136,13 +181,7 @@ const AppShell: React.FC = () => {
       case '/profile':
         return <ProfilePage initialTab={profileTab} onTabChange={setProfileTab} />;
       case '/':
-        return (
-          <DashboardOverview
-            healthData={healthData}
-            isLoading={healthLoading}
-            refetchHealth={() => refetch()}
-          />
-        );
+        return <DashboardOverview onNavigate={navigate} />;
       default:
         return (
           <NotFoundPage

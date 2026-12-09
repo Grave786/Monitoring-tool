@@ -2,11 +2,12 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { Organisation } from '../models/Organisation.js';
 import { User } from '../models/User.js';
-import { hashPassword, generateTokenPair, verifyRefreshToken } from '../utils/auth.js';
+import { hashPassword, generateTokenPair, verifyRefreshToken, verifyAccessToken } from '../utils/auth.js';
+import { Computer } from '../models/Computer.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { authRateLimiter } from '../middlewares/rateLimiter.js';
-import { logAuditEvent } from '../utils/auditLogger.js';
+import { authRateLimiter, createRateLimiter } from '../middlewares/rateLimiter.js';
+import { logAuditEvent, extractClientIp } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 
 export const authRouter = Router();
@@ -298,6 +299,120 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       success: false,
       message: 'Internal server error during login.',
       errorCode: 'LOGIN_FAILED',
+    });
+  }
+});
+
+const logoutRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  name: 'auth_logout',
+  message: 'Too many logout requests. Please slow down.',
+  logSecurityAudit: false,
+});
+
+const logoutSchema = z.object({
+  reason: z.enum(['sign_out', 'session_expired', 'auto_inactivity', 'app_closed']).default('sign_out'),
+});
+
+// POST /logout - Record explicit app logout (web JWT or agent device token) without modifying attendance
+authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const parsed = logoutSchema.safeParse(req.body ?? {});
+    const reason = parsed.success ? parsed.data.reason : 'sign_out';
+
+    const deviceToken =
+      (req.headers['x-device-token'] as string) ||
+      (req.headers.authorization?.startsWith('Bearer dev_') ? req.headers.authorization.split(' ')[1] : undefined);
+    const orgHeader = req.headers['x-organisation-id'] as string | undefined;
+
+    let orgId: string | undefined;
+    let userId: string | undefined;
+    let source: 'agent' | 'web' | undefined;
+    let computerId: string | undefined;
+    let computerName: string | undefined;
+
+    // 1. Try device token first (agent); valid device token succeeds even if JWT is expired
+    if (deviceToken) {
+      const computer = await Computer.findOne({ deviceToken, status: { $ne: 'revoked' } })
+        .select('_id organisationId assignedUserId computerName')
+        .lean();
+      if (computer && (!orgHeader || computer.organisationId.toString() === orgHeader)) {
+        orgId = computer.organisationId.toString();
+        userId = computer.assignedUserId ? computer.assignedUserId.toString() : undefined;
+        computerId = computer._id.toString();
+        computerName = computer.computerName;
+        source = 'agent';
+      }
+    }
+
+    // 2. Check Bearer JWT (if web, or to enrich userId if device had no assignedUserId)
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ') && !authHeader.startsWith('Bearer dev_')) {
+      try {
+        const payload = verifyAccessToken(authHeader.split(' ')[1]);
+        if (!source) {
+          orgId = payload.organisationId;
+          userId = payload.userId;
+          source = 'web';
+        } else if (!userId && payload.userId) {
+          userId = payload.userId;
+        }
+      } catch {
+        // Expired/invalid JWT is ignored if device token already authenticated the agent
+      }
+    }
+
+    if (!source || !orgId) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required.',
+        errorCode: 'UNAUTHORIZED',
+      });
+      return;
+    }
+
+    let actorName: string | undefined;
+    let actorEmail: string | undefined;
+    if (userId) {
+      const user = await User.findById(userId).select('name email').lean();
+      if (user) {
+        actorName = user.name;
+        actorEmail = user.email;
+      }
+    }
+
+    const ip = extractClientIp(req);
+    void logAuditEvent({
+      organisationId: orgId,
+      userId,
+      actorName: actorName || computerName || 'User',
+      actorEmail,
+      action: 'AUTH_LOGOUT',
+      category: 'authentication',
+      severity: 'info',
+      resourceType: 'User',
+      resourceId: userId || computerId,
+      description: `User logged out from ${source} (${reason})`,
+      details: {
+        source,
+        reason,
+        ip,
+        ...(computerId ? { computerId, computerName } : {}),
+      },
+      req,
+    });
+
+    res.json({
+      success: true,
+      message: 'Logged out.',
+    });
+  } catch (error) {
+    logger.error(`Logout error: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to record logout.',
+      errorCode: 'LOGOUT_FAILED',
     });
   }
 });

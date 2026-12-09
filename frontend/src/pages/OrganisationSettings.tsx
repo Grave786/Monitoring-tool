@@ -218,7 +218,7 @@ export const OrganisationSettingsPage: React.FC = () => {
               <input
                 type="text"
                 disabled={!isAdmin}
-                placeholder="acme.com"
+                placeholder="company.com"
                 value={domain}
                 onChange={(e) => setDomain(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-brand-500 disabled:opacity-60"

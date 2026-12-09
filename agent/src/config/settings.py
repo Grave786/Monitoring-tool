@@ -51,7 +51,7 @@ def get_default_log_path() -> str:
 
 class AgentSettings(BaseSettings):
     agent_name: str = Field(default="WindowsMonitoringAgent", alias="AGENT_NAME")
-    agent_version: str = Field(default="1.0.0", alias="AGENT_VERSION")
+    agent_version: str = Field(default="1.0.1", alias="AGENT_VERSION")
     api_base_url: str = Field(
         default="https://monitoring-tool-hy1x.onrender.com/api/v1",
         alias="API_BASE_URL",

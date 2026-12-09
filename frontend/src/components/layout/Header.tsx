@@ -10,7 +10,7 @@ import {
   ChevronDown,
   User as UserIcon,
 } from 'lucide-react';
-import { HealthResponse } from '../../services/api';
+import { HealthResponse, logoutUser } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { APP_NAME } from '../../constants/brand';
 import type { ProfileTab } from '../../pages/ProfilePage';
@@ -127,7 +127,7 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="text-slate-400 font-medium">Tenant:</span>
           <span className="text-slate-100 font-bold">{organisation?.name || 'Default Organisation'}</span>
           <span className="text-[10px] uppercase font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-700/50">
-            {organisation?.slug || 'acme-corp'}
+            {organisation?.slug || 'default'}
           </span>
         </div>
 
@@ -297,8 +297,9 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     setIsLogoutModalOpen(false);
+                    await logoutUser('sign_out');
                     logout();
                   }}
                   className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white shadow-md transition"

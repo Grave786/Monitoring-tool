@@ -364,10 +364,28 @@ class AgentApp(ctk.CTk):
         except Exception:
             pass
 
-    def _on_logout(self):
-        """Clears cached session and displays login frame (preserves remembered credentials only if Remember me is ticked)."""
+    def _on_logout(self, reason: str = "sign_out"):
+        """Notifies backend in background, clears cached session, and displays login frame."""
         logger.info("Logging out current user from agent.")
         self.set_warning_attention(False)
+
+        device_token = self.device_token or self.storage.get_metadata("device_token") or ""
+        org_id = str((self.current_org or {}).get("id") or self.storage.get_metadata("organisation_id") or "")
+        access_token = self.storage.get_metadata("access_token")
+        if device_token or access_token:
+            import threading
+
+            threading.Thread(
+                target=lambda: self.client.logout(
+                    device_token=device_token,
+                    organisation_id=org_id,
+                    access_token=access_token,
+                    reason=reason,
+                    timeout=3.0,
+                ),
+                daemon=True,
+            ).start()
+
         self.storage.clear_cached_session()
         remembered_email, decrypted_pw, remember_me = self._load_prefilled_credentials()
         if not remember_me:

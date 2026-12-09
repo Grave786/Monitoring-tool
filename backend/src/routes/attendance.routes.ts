@@ -5,12 +5,18 @@ import { Attendance } from '../models/Attendance.js';
 import { Computer } from '../models/Computer.js';
 import { Organisation } from '../models/Organisation.js';
 import { User } from '../models/User.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstDateString, getIstHoursAndMinutes, parseIstDateRange } from '../utils/istTime.js';
 
 export const attendanceRouter = Router();
+
+// 0 = Sunday, 6 = Saturday. Edit this array to customize weekly off days.
+export const WEEK_OFF_DAYS: number[] = [0];
 
 interface ShiftTimings {
   shiftStart: string;
@@ -323,6 +329,766 @@ attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Reques
     });
   }
 });
+
+const monthlyReportQuerySchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'month must be in YYYY-MM format').optional(),
+  userId: z.string().optional(),
+});
+
+function formatIstTime12h(date: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
+function formatIstDateTime12h(date: Date): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
+function formatIstDateDdMmmYyyy(dateStr: string): string {
+  const dt = new Date(`${dateStr}T00:00:00.000+05:30`);
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(dt).replace(/ /g, '-');
+}
+
+function formatDurationHm(seconds: number): string {
+  const totalMins = Math.max(0, Math.round(seconds / 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function minutesToTime12h(totalMins: number): string {
+  const mins = Math.round(totalMins);
+  const h24 = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+// GET /api/v1/attendance/monthly-report - Comprehensive monthly IST attendance & login history report
+attendanceRouter.get(
+  '/monthly-report',
+  authenticateUser,
+  tenantGuard,
+  requireRoles('admin', 'hr', 'manager'),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const orgId = new mongoose.Types.ObjectId(req.organisationId!);
+      const parsed = monthlyReportQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(400).json({
+          success: false,
+          message: parsed.error.issues[0]?.message || 'Invalid monthly report parameters.',
+          errors: parsed.error.format(),
+          errorCode: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+
+      const todayIst = getIstDateString();
+      const currentMonthIst = todayIst.slice(0, 7);
+      const month = parsed.data.month || currentMonthIst;
+
+      if (month > currentMonthIst) {
+        res.status(400).json({
+          success: false,
+          message: 'Future months are not allowed.',
+          errorCode: 'INVALID_MONTH',
+        });
+        return;
+      }
+
+      const [yearNum, monthNum] = month.split('-').map(Number);
+      if (monthNum < 1 || monthNum > 12) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid month value.',
+          errorCode: 'INVALID_MONTH',
+        });
+        return;
+      }
+
+      const daysInMonth = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+      const monthStart = `${month}-01`;
+      const monthEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`;
+      const fromUtc = new Date(`${monthStart}T00:00:00.000+05:30`);
+      const toUtc = new Date(`${monthEnd}T23:59:59.999+05:30`);
+
+      const userIdParam = parsed.data.userId?.trim();
+      const userFilter: Record<string, unknown> = { organisationId: orgId };
+      if (userIdParam) {
+        if (!mongoose.Types.ObjectId.isValid(userIdParam)) {
+          res.status(400).json({
+            success: false,
+            message: 'Invalid userId parameter.',
+            errorCode: 'INVALID_USER_ID',
+          });
+          return;
+        }
+        userFilter._id = new mongoose.Types.ObjectId(userIdParam);
+      }
+
+      const [org, rawUsers] = await Promise.all([
+        Organisation.findById(orgId).select('name settings').lean(),
+        User.find(userFilter)
+          .select('name email role department designation status createdAt')
+          .sort({ name: 1 })
+          .limit(501)
+          .lean(),
+      ]);
+
+      if (userIdParam && rawUsers.length === 0) {
+        res.status(404).json({
+          success: false,
+          message: 'Employee not found in your organisation.',
+          errorCode: 'USER_NOT_FOUND',
+        });
+        return;
+      }
+
+      const truncated = rawUsers.length > 500;
+      const users = truncated ? rawUsers.slice(0, 500) : rawUsers;
+      const userIds = users.map((u) => u._id);
+
+      const shiftSettings = {
+        shiftStart: org?.settings?.shiftStart || '10:00',
+        lateAfter: org?.settings?.lateAfter || '10:10',
+        earlyBefore: org?.settings?.earlyBefore || '18:55',
+        shiftEnd: org?.settings?.shiftEnd || '19:00',
+      };
+      const lateCutoffMins = toMinutes(shiftSettings.lateAfter);
+      const earlyCutoffMins = toMinutes(shiftSettings.earlyBefore);
+
+      const [attendanceRecords, auditEvents, computers] = await Promise.all([
+        userIds.length > 0
+          ? Attendance.find({
+              organisationId: orgId,
+              userId: { $in: userIds },
+              date: { $gte: monthStart, $lte: monthEnd },
+            }).lean()
+          : Promise.resolve([]),
+        userIds.length > 0
+          ? AuditLog.find({
+              organisationId: orgId,
+              action: { $in: ['AUTH_LOGIN_SUCCESS', 'AUTH_LOGOUT', 'AGENT_APP_STARTED'] },
+              userId: { $in: userIds },
+              createdAt: { $gte: fromUtc, $lte: toUtc },
+            })
+              .select('userId actorName actorEmail action details resourceType resourceId ipAddress userAgent createdAt')
+              .sort({ createdAt: -1 })
+              .limit(2000)
+              .lean()
+          : Promise.resolve([]),
+        userIds.length > 0
+          ? Computer.find({
+              organisationId: orgId,
+              assignedUserId: { $in: userIds },
+            })
+              .select('_id assignedUserId computerName lastHeartbeatAt')
+              .lean()
+          : Promise.resolve([]),
+      ]);
+
+      const attMap = new Map<string, typeof attendanceRecords[number]>();
+      const attByUser = new Map<string, typeof attendanceRecords>();
+      for (const rec of attendanceRecords) {
+        const uid = String(rec.userId);
+        attMap.set(`${uid}:${rec.date}`, rec);
+        const arr = attByUser.get(uid) || [];
+        arr.push(rec);
+        attByUser.set(uid, arr);
+      }
+
+      const computersByUser = new Map<string, typeof computers>();
+      for (const comp of computers) {
+        if (!comp.assignedUserId) continue;
+        const uid = String(comp.assignedUserId);
+        const arr = computersByUser.get(uid) || [];
+        arr.push(comp);
+        computersByUser.set(uid, arr);
+      }
+
+      const getEventSource = (evt: typeof auditEvents[number]): 'agent' | 'web' => {
+        const detailSource = (evt.details as Record<string, unknown> | undefined)?.source;
+        if (detailSource === 'agent' || detailSource === 'web') return detailSource;
+        const ua = (evt.userAgent || '').toLowerCase();
+        return ua.includes('python') || ua.includes('httpx') || ua.includes('agent') ? 'agent' : 'web';
+      };
+
+      const getEventComputerId = (evt: typeof auditEvents[number]): string => {
+        const detailComp = (evt.details as Record<string, unknown> | undefined)?.computerId;
+        if (detailComp) return String(detailComp);
+        if (evt.resourceType === 'Computer' && evt.resourceId) return String(evt.resourceId);
+        return '';
+      };
+
+      const eventsByUserAsc = new Map<string, typeof auditEvents>();
+      for (let i = auditEvents.length - 1; i >= 0; i--) {
+        const evt = auditEvents[i];
+        if (!evt.userId) continue;
+        const uid = String(evt.userId);
+        const arr = eventsByUserAsc.get(uid) || [];
+        arr.push(evt);
+        eventsByUserAsc.set(uid, arr);
+      }
+
+      interface SessionRow {
+        userId: string;
+        employee: string;
+        email: string;
+        source: 'agent' | 'web';
+        startDate: string;
+        startTime: string;
+        startType: 'Login' | 'App started';
+        endDate: string;
+        endTime: string;
+        endType: 'Signed out' | 'Auto sign-out' | 'Session expired' | 'Not closed';
+        duration: string;
+        lastActivityTime: string;
+      }
+
+      interface SessionRowInternal extends SessionRow {
+        _startMs: number;
+      }
+
+      const sessions: SessionRow[] = [];
+      const sessionsByUser = new Map<string, SessionRow[]>();
+
+      for (const u of users) {
+        const uid = String(u._id);
+        const userEvents = eventsByUserAsc.get(uid) || [];
+        const userAtts = attByUser.get(uid) || [];
+        const userComps = computersByUser.get(uid) || [];
+
+        interface OpenSession {
+          source: 'agent' | 'web';
+          computerId: string;
+          startDt: Date;
+          startDate: string;
+          startTime: string;
+          startType: 'Login' | 'App started';
+        }
+
+        const openSessions: OpenSession[] = [];
+        const userSessionsInternal: SessionRowInternal[] = [];
+
+        const computeLastActivity = (startMs: number, upperBoundMs: number, computerId: string): string => {
+          let latestMs = 0;
+          for (const rec of userAtts) {
+            if (rec.lastSyncAt) {
+              const ts = new Date(rec.lastSyncAt).getTime();
+              if (ts >= startMs && ts <= upperBoundMs && ts > latestMs) {
+                latestMs = ts;
+              }
+            }
+          }
+          for (const comp of userComps) {
+            if (computerId && String(comp._id) !== computerId) continue;
+            if (comp.lastHeartbeatAt) {
+              const ts = new Date(comp.lastHeartbeatAt).getTime();
+              if (ts >= startMs && ts <= upperBoundMs && ts > latestMs) {
+                latestMs = ts;
+              }
+            }
+          }
+          return latestMs > 0 ? formatIstDateTime12h(new Date(latestMs)) : '';
+        };
+
+        const findOpenIndex = (source: 'agent' | 'web', computerId: string): number => {
+          for (let idx = openSessions.length - 1; idx >= 0; idx--) {
+            const candidate = openSessions[idx];
+            if (candidate.source !== source) continue;
+            if (computerId && candidate.computerId && candidate.computerId !== computerId) continue;
+            return idx;
+          }
+          return -1;
+        };
+
+        for (const evt of userEvents) {
+          const source = getEventSource(evt);
+          const computerId = getEventComputerId(evt);
+          const evtDt = new Date(evt.createdAt);
+
+          if (evt.action === 'AUTH_LOGIN_SUCCESS' || evt.action === 'AGENT_APP_STARTED') {
+            const existingIdx = findOpenIndex(source, computerId);
+            if (existingIdx !== -1) {
+              const prev = openSessions.splice(existingIdx, 1)[0];
+              userSessionsInternal.push({
+                userId: uid,
+                employee: u.name,
+                email: u.email,
+                source: prev.source,
+                startDate: prev.startDate,
+                startTime: prev.startTime,
+                startType: prev.startType,
+                endDate: '',
+                endTime: '',
+                endType: 'Not closed',
+                duration: '',
+                lastActivityTime: computeLastActivity(prev.startDt.getTime(), evtDt.getTime(), prev.computerId),
+                _startMs: prev.startDt.getTime(),
+              });
+            }
+            openSessions.push({
+              source,
+              computerId,
+              startDt: evtDt,
+              startDate: getIstDateString(evtDt),
+              startTime: formatIstTime12h(evtDt),
+              startType: evt.action === 'AGENT_APP_STARTED' ? 'App started' : 'Login',
+            });
+          } else if (evt.action === 'AUTH_LOGOUT') {
+            const existingIdx = findOpenIndex(source, computerId);
+            if (existingIdx !== -1) {
+              const open = openSessions.splice(existingIdx, 1)[0];
+              const reason = String((evt.details as Record<string, unknown> | undefined)?.reason || 'sign_out');
+              const endType: SessionRow['endType'] =
+                reason === 'auto_inactivity'
+                  ? 'Auto sign-out'
+                  : reason === 'session_expired'
+                  ? 'Session expired'
+                  : 'Signed out';
+              const durSec = Math.max(0, Math.round((evtDt.getTime() - open.startDt.getTime()) / 1000));
+              userSessionsInternal.push({
+                userId: uid,
+                employee: u.name,
+                email: u.email,
+                source: open.source,
+                startDate: open.startDate,
+                startTime: open.startTime,
+                startType: open.startType,
+                endDate: getIstDateString(evtDt),
+                endTime: formatIstTime12h(evtDt),
+                endType,
+                duration: formatDurationHm(durSec),
+                lastActivityTime: computeLastActivity(open.startDt.getTime(), evtDt.getTime(), open.computerId),
+                _startMs: open.startDt.getTime(),
+              });
+            }
+          }
+        }
+
+        const upperBoundEnd = toUtc.getTime();
+        for (const open of openSessions) {
+          userSessionsInternal.push({
+            userId: uid,
+            employee: u.name,
+            email: u.email,
+            source: open.source,
+            startDate: open.startDate,
+            startTime: open.startTime,
+            startType: open.startType,
+            endDate: '',
+            endTime: '',
+            endType: 'Not closed',
+            duration: '',
+            lastActivityTime: computeLastActivity(open.startDt.getTime(), upperBoundEnd, open.computerId),
+            _startMs: open.startDt.getTime(),
+          });
+        }
+
+        userSessionsInternal.sort((a, b) => a._startMs - b._startMs);
+        const userSessions: SessionRow[] = userSessionsInternal.map(({ _startMs: _, ...rest }) => rest);
+        sessionsByUser.set(uid, userSessions);
+        sessions.push(...userSessions);
+      }
+
+      const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const monthDates: { dateStr: string; dayName: string; isWeekOff: boolean; isFuture: boolean }[] = [];
+      let workingDaysInMonth = 0;
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${month}-${String(day).padStart(2, '0')}`;
+        const dt = new Date(`${dateStr}T00:00:00.000+05:30`);
+        // +05:30 shifted to UTC day-of-week cleanly via Date.UTC(yearNum, monthNum - 1, day)
+        const dow = new Date(Date.UTC(yearNum, monthNum - 1, day)).getUTCDay();
+        const isWeekOff = WEEK_OFF_DAYS.includes(dow);
+        if (!isWeekOff) workingDaysInMonth++;
+        monthDates.push({
+          dateStr,
+          dayName: dayNames[dow],
+          isWeekOff,
+          isFuture: dateStr > todayIst,
+        });
+      }
+
+      const summary: any[] = [];
+      const daily: any[] = [];
+
+      for (const u of users) {
+        const uid = String(u._id);
+        const createdIst = u.createdAt ? getIstDateString(new Date(u.createdAt)) : monthStart;
+
+        let daysPresent = 0;
+        let halfDays = 0;
+        let absentDays = 0;
+        let lateCount = 0;
+        let earlyLogoutCount = 0;
+        let totalWorkSeconds = 0;
+        let totalActiveSeconds = 0;
+        let totalIdleSeconds = 0;
+        let prodSum = 0;
+        let prodCount = 0;
+        let clockInMinsSum = 0;
+        let clockInCount = 0;
+        let clockOutMinsSum = 0;
+        let clockOutCount = 0;
+        let firstLoginDate = '';
+        let firstLoginTime = '';
+        let lastLogoutDate = '';
+        let lastLogoutTime = '';
+        let missingLogoutDays = 0;
+        let nextDayLogoutDays = 0;
+
+        const userSessions = sessionsByUser.get(uid) || [];
+
+        for (const d of monthDates) {
+          const rec = attMap.get(`${uid}:${d.dateStr}`);
+          const daySessions = userSessions.filter((s) => s.startDate === d.dateStr);
+          const firstAppLoginTime = daySessions.length > 0 ? daySessions[0].startTime : '';
+          const closedDaySessions = daySessions.filter((s) => s.endType !== 'Not closed' && s.endDate);
+          const lastClosedSession = closedDaySessions.length > 0 ? closedDaySessions[closedDaySessions.length - 1] : null;
+          const lastAppLogoutTime = lastClosedSession
+            ? lastClosedSession.endDate !== d.dateStr
+              ? `${formatIstDateDdMmmYyyy(lastClosedSession.endDate)} ${lastClosedSession.endTime}`
+              : lastClosedSession.endTime
+            : '';
+          const appLogoutStatus = daySessions.length > 0 ? daySessions[daySessions.length - 1].endType : '';
+
+          if (d.isWeekOff && !rec) {
+            daily.push({
+              date: d.dateStr,
+              dateFormatted: formatIstDateDdMmmYyyy(d.dateStr),
+              dayName: d.dayName,
+              userId: uid,
+              employeeName: u.name,
+              employeeEmail: u.email,
+              status: 'Week Off',
+              loginDate: '',
+              loginTime: '',
+              loginTimeDisplay: '',
+              logoutDate: '',
+              logoutTime: '',
+              logoutTimeDisplay: '',
+              logoutStatus: '',
+              firstLoginTime: '',
+              lastLogoutTime: '',
+              sessionCount: 0,
+              appLogoutStatus: '',
+              clockInIst: '',
+              clockOutIst: '',
+              sessionDuration: 0,
+              sessionDurationFormatted: '0h 00m',
+              totalDurationSeconds: 0,
+              totalDurationFormatted: '0h 00m',
+              totalDurationHours: 0,
+              activeSeconds: 0,
+              activeFormatted: '0h 00m',
+              activeHours: 0,
+              idleSeconds: 0,
+              idleFormatted: '0h 00m',
+              idleHours: 0,
+              idlePercentage: 0,
+              productivityScore: 0,
+              isLate: false,
+              isEarlyLogout: false,
+            });
+            continue;
+          }
+
+          if (!rec) {
+            if (!d.isFuture && d.dateStr >= createdIst && u.status === 'active') {
+              absentDays++;
+              daily.push({
+                date: d.dateStr,
+                dateFormatted: formatIstDateDdMmmYyyy(d.dateStr),
+                dayName: d.dayName,
+                userId: uid,
+                employeeName: u.name,
+                employeeEmail: u.email,
+                status: 'Absent',
+                loginDate: '',
+                loginTime: '',
+                loginTimeDisplay: '',
+                logoutDate: '',
+                logoutTime: '',
+                logoutTimeDisplay: '',
+                logoutStatus: '',
+                firstLoginTime: '',
+                lastLogoutTime: '',
+                sessionCount: 0,
+                appLogoutStatus: '',
+                clockInIst: '',
+                clockOutIst: '',
+                sessionDuration: 0,
+                sessionDurationFormatted: '0h 00m',
+                totalDurationSeconds: 0,
+                totalDurationFormatted: '0h 00m',
+                totalDurationHours: 0,
+                activeSeconds: 0,
+                activeFormatted: '0h 00m',
+                activeHours: 0,
+                idleSeconds: 0,
+                idleFormatted: '0h 00m',
+                idleHours: 0,
+                idlePercentage: 0,
+                productivityScore: 0,
+                isLate: false,
+                isEarlyLogout: false,
+              });
+            }
+            continue;
+          }
+
+          const clockInDate = new Date(rec.clockIn);
+          const clockOutDate = rec.clockOut ? new Date(rec.clockOut) : null;
+          const loginDateStr = getIstDateString(clockInDate);
+          const inHm = getIstHoursAndMinutes(clockInDate);
+          const loginTime24 = `${String(inHm.hours).padStart(2, '0')}:${String(inHm.minutes).padStart(2, '0')}`;
+          const loginTimeDisplay = formatIstTime12h(clockInDate);
+          const inTotalMins = inHm.hours * 60 + inHm.minutes;
+          const isLate = inTotalMins > lateCutoffMins;
+
+          if (!firstLoginDate) {
+            firstLoginDate = loginDateStr;
+            firstLoginTime = loginTimeDisplay;
+          }
+
+          const isToday = d.dateStr === todayIst;
+          const hasDistinctClockOut =
+            Boolean(clockOutDate) && clockOutDate!.getTime() > clockInDate.getTime();
+          const isStillActiveToday = isToday && Boolean(rec.isCurrentlyActive);
+
+          let logoutDateStr = '';
+          let logoutTime24 = '';
+          let logoutTimeDisplay = '';
+          let logoutStatus: 'Logged out' | 'Not recorded' | 'Still active' | 'Next day' = 'Not recorded';
+          let clockOutIst = 'Not recorded';
+          let isEarlyLogout = false;
+
+          if (isStillActiveToday) {
+            logoutStatus = 'Still active';
+            clockOutIst = 'Still active';
+          } else if (hasDistinctClockOut && clockOutDate) {
+            logoutDateStr = getIstDateString(clockOutDate);
+            const outHm = getIstHoursAndMinutes(clockOutDate);
+            logoutTime24 = `${String(outHm.hours).padStart(2, '0')}:${String(outHm.minutes).padStart(2, '0')}`;
+            logoutTimeDisplay = formatIstTime12h(clockOutDate);
+            clockOutIst = logoutTimeDisplay;
+            logoutStatus = logoutDateStr > loginDateStr ? 'Next day' : 'Logged out';
+            if (logoutStatus === 'Next day') {
+              nextDayLogoutDays++;
+            }
+            lastLogoutDate = logoutDateStr;
+            lastLogoutTime = logoutTimeDisplay;
+
+            const outTotalMins = outHm.hours * 60 + outHm.minutes;
+            isEarlyLogout = logoutDateStr === loginDateStr && outTotalMins < earlyCutoffMins;
+            clockOutMinsSum += outTotalMins;
+            clockOutCount++;
+          } else {
+            missingLogoutDays++;
+          }
+
+          const sessionDuration =
+            hasDistinctClockOut && clockOutDate
+              ? Math.max(0, Math.round((clockOutDate.getTime() - clockInDate.getTime()) / 1000))
+              : 0;
+          const spanSeconds = sessionDuration > 0 ? sessionDuration : rec.totalWorkSeconds || 0;
+          const activeSec = rec.totalActiveSeconds || 0;
+          const idleSec = rec.totalIdleSeconds || 0;
+          const rowActiveIdle = activeSec + idleSec;
+          const rowIdlePct = rowActiveIdle > 0 ? Math.round((idleSec / rowActiveIdle) * 100) : 0;
+          const prod = rec.productivityScore ?? 100;
+
+          if (rec.status === 'half_day') {
+            halfDays++;
+          } else if (rec.status === 'absent') {
+            absentDays++;
+          } else {
+            daysPresent++;
+          }
+          if (isLate) lateCount++;
+          if (isEarlyLogout) earlyLogoutCount++;
+
+          totalWorkSeconds += spanSeconds;
+          totalActiveSeconds += activeSec;
+          totalIdleSeconds += idleSec;
+          prodSum += prod;
+          prodCount++;
+          clockInMinsSum += inTotalMins;
+          clockInCount++;
+
+          const statusLabel =
+            rec.status === 'half_day'
+              ? 'Half Day'
+              : rec.status === 'absent'
+              ? 'Absent'
+              : 'Present';
+
+          daily.push({
+            date: d.dateStr,
+            dateFormatted: formatIstDateDdMmmYyyy(d.dateStr),
+            dayName: d.dayName,
+            userId: uid,
+            employeeName: u.name,
+            employeeEmail: u.email,
+            status: statusLabel,
+            loginDate: loginDateStr,
+            loginTime: loginTime24,
+            loginTimeDisplay,
+            logoutDate: logoutDateStr,
+            logoutTime: logoutTime24,
+            logoutTimeDisplay,
+            logoutStatus,
+            firstLoginTime: firstAppLoginTime,
+            lastLogoutTime: lastAppLogoutTime,
+            sessionCount: daySessions.length,
+            appLogoutStatus,
+            clockInIst: loginTimeDisplay,
+            clockOutIst,
+            sessionDuration,
+            sessionDurationFormatted: formatDurationHm(sessionDuration),
+            totalDurationSeconds: spanSeconds,
+            totalDurationFormatted: formatDurationHm(spanSeconds),
+            totalDurationHours: Number((spanSeconds / 3600).toFixed(2)),
+            activeSeconds: activeSec,
+            activeFormatted: formatDurationHm(activeSec),
+            activeHours: Number((activeSec / 3600).toFixed(2)),
+            idleSeconds: idleSec,
+            idleFormatted: formatDurationHm(idleSec),
+            idleHours: Number((idleSec / 3600).toFixed(2)),
+            idlePercentage: rowIdlePct,
+            productivityScore: prod,
+            isLate,
+            isEarlyLogout,
+          });
+        }
+
+        const totalTrackedDays = daysPresent + halfDays;
+        const avgDailyActiveSeconds =
+          totalTrackedDays > 0 ? Math.round(totalActiveSeconds / totalTrackedDays) : 0;
+        const activePlusIdle = totalActiveSeconds + totalIdleSeconds;
+        const idlePercentage =
+          activePlusIdle > 0 ? Math.round((totalIdleSeconds / activePlusIdle) * 100) : 0;
+
+        summary.push({
+          userId: uid,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          workingDaysInMonth,
+          daysPresent,
+          halfDays,
+          absentDays,
+          lateCount,
+          earlyLogoutCount,
+          firstLoginDate,
+          firstLoginTime,
+          lastLogoutDate,
+          lastLogoutTime,
+          missingLogoutDays,
+          nextDayLogoutDays,
+          totalWorkSeconds,
+          totalWorkFormatted: formatDurationHm(totalWorkSeconds),
+          totalWorkHours: Number((totalWorkSeconds / 3600).toFixed(2)),
+          totalActiveSeconds,
+          totalActiveFormatted: formatDurationHm(totalActiveSeconds),
+          totalActiveHours: Number((totalActiveSeconds / 3600).toFixed(2)),
+          totalIdleSeconds,
+          totalIdleFormatted: formatDurationHm(totalIdleSeconds),
+          totalIdleHours: Number((totalIdleSeconds / 3600).toFixed(2)),
+          avgDailyActiveSeconds,
+          avgDailyActiveFormatted: formatDurationHm(avgDailyActiveSeconds),
+          idlePercentage,
+          averageProductivity: prodCount > 0 ? Math.round(prodSum / prodCount) : 0,
+          averageClockInIst: clockInCount > 0 ? minutesToTime12h(clockInMinsSum / clockInCount) : '—',
+          averageClockOutIst: clockOutCount > 0 ? minutesToTime12h(clockOutMinsSum / clockOutCount) : '—',
+        });
+      }
+
+      const loginHistory = auditEvents.map((evt) => {
+        const source = getEventSource(evt);
+        const createdDt = new Date(evt.createdAt);
+        const eventDate = getIstDateString(createdDt);
+        const eventTime = formatIstTime12h(createdDt);
+        const event =
+          evt.action === 'AUTH_LOGOUT'
+            ? 'Logout'
+            : evt.action === 'AGENT_APP_STARTED'
+            ? 'App Started'
+            : 'Login';
+        return {
+          employeeName: evt.actorName || 'Employee',
+          employeeEmail: evt.actorEmail || '',
+          event,
+          eventDate,
+          eventTime,
+          timeIst: formatIstDateTime12h(createdDt),
+          source,
+          ipAddress: evt.ipAddress || '',
+        };
+      });
+
+      logAuditEvent({
+        organisationId: orgId,
+        userId: req.user?.userId,
+        actorEmail: req.user?.email,
+        action: 'ATTENDANCE_EXPORTED',
+        category: 'monitoring',
+        severity: 'info',
+        resourceType: 'Attendance',
+        description: `Monthly attendance report exported for ${month} (${userIdParam || 'all'})`,
+        details: { month, userId: userIdParam || 'all' },
+        req,
+      });
+
+      res.json({
+        success: true,
+        data: {
+          meta: {
+            organisationName: org?.name || 'Organisation',
+            month,
+            generatedAtIst: formatIstDateTime12h(getServerNow()),
+            generatedBy: req.user?.email || 'Admin',
+            shiftSettings,
+            weekOffDays: WEEK_OFF_DAYS.map((d) => dayNames[d]),
+            truncated,
+            hasAttendanceRecords: attendanceRecords.length > 0,
+          },
+          summary,
+          daily,
+          sessions,
+          loginHistory,
+        },
+      });
+    } catch (error) {
+      logger.error(`Error generating monthly attendance report: ${(error as Error).message}`);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to generate monthly attendance report.',
+        errorCode: 'INTERNAL_ERROR',
+      });
+    }
+  }
+);
 
 // GET /api/v1/attendance/timesheets - Historical timesheets query
 attendanceRouter.get('/timesheets', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
