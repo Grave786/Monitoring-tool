@@ -41,7 +41,7 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [plan, setPlan] = useState('');
-  const [sort, setSort] = useState<'name' | 'createdAt' | 'plan' | 'status' | 'users' | 'devices'>('createdAt');
+  const [sort, setSort] = useState<'org_name' | 'created_at' | 'plan' | 'status' | 'users' | 'devices'>('created_at');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -71,7 +71,7 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSort(field);
-      setSortDir(field === 'name' ? 'asc' : 'desc');
+      setSortDir(field === 'org_name' ? 'asc' : 'desc');
     }
     setPage(1);
   };
@@ -178,7 +178,7 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
             <thead className="bg-slate-950/70 border-b border-slate-800/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               <tr>
                 <th className="px-4 py-3">
-                  <button type="button" onClick={() => handleSort('name')} className="inline-flex items-center gap-1 hover:text-white uppercase">
+                  <button type="button" onClick={() => handleSort('org_name')} className="inline-flex items-center gap-1 hover:text-white uppercase">
                     Organisation <ArrowUpDown className="w-3 h-3" />
                   </button>
                 </th>
@@ -203,7 +203,7 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
                   </button>
                 </th>
                 <th className="px-4 py-3">
-                  <button type="button" onClick={() => handleSort('createdAt')} className="inline-flex items-center gap-1 hover:text-white uppercase">
+                  <button type="button" onClick={() => handleSort('created_at')} className="inline-flex items-center gap-1 hover:text-white uppercase">
                     Created (IST) <ArrowUpDown className="w-3 h-3" />
                   </button>
                 </th>
@@ -230,8 +230,12 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
                 tenants.map((t: PlatformTenantRow) => (
                   <tr key={t.id} className="hover:bg-slate-800/30 transition">
                     <td className="px-4 py-3">
-                      <p className="font-semibold text-white">{t.name}</p>
-                      <p className="text-[11px] text-slate-400 font-mono">{t.slug}</p>
+                      <p className="font-semibold text-white">{t.org_name || t.name}</p>
+                      <p className="text-[11px] text-slate-400 font-mono">
+                        {t.org_id || t.slug}
+                        {t.location ? ` • ${t.location}` : ''}
+                        {t.org_type ? ` • ${t.org_type}` : ''}
+                      </p>
                     </td>
                     <td className="px-4 py-3 uppercase text-[11px] font-semibold text-slate-300">{t.plan}</td>
                     <td className="px-4 py-3">
@@ -250,7 +254,7 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
                     <td className="px-4 py-3">{renderLimitBar(t.counts.users, t.limits.maxUsers)}</td>
                     <td className="px-4 py-3">{renderLimitBar(t.counts.devices, t.limits.maxDevices)}</td>
                     <td className="px-4 py-3 text-[11px] text-slate-400 whitespace-nowrap">
-                      {formatIstDateTime(t.createdAt)}
+                      {formatIstDateTime(t.created_at || t.createdAt)}
                     </td>
                     <td className="px-4 py-3 text-[11px] text-slate-400 whitespace-nowrap">
                       {formatIstDateTime(t.lastAdminLoginAt)}
@@ -278,8 +282,10 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
             <div key={t.id} className="p-4 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="font-semibold text-white text-sm">{t.name}</p>
-                  <p className="text-[11px] text-slate-400 font-mono">{t.slug} &bull; {t.plan}</p>
+                  <p className="font-semibold text-white text-sm">{t.org_name || t.name}</p>
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    {t.org_id || t.slug} &bull; {t.plan}
+                  </p>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase bg-slate-800 text-slate-200">
                   {t.status}

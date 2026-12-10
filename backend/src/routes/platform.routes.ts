@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { Organisation } from '../models/Organisation.js';
+import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
 import { Computer } from '../models/Computer.js';
 import { AuditLog } from '../models/AuditLog.js';
@@ -79,17 +79,16 @@ platformRouter.get('/overview', async (_req: Request, res: Response): Promise<vo
       deviceCountsAgg,
     ] = await Promise.all([
       Organisation.countDocuments(),
-      Organisation.countDocuments({ status: 'active' }),
+      Organisation.countDocuments({ $or: [{ status: 'active' }, { status: { $exists: false } }] }),
       Organisation.countDocuments({ status: 'suspended' }),
       Organisation.countDocuments({ status: 'trial' }),
-      Organisation.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
+      Organisation.countDocuments({ $or: [{ created_at: { $gte: thirtyDaysAgo } }, { createdAt: { $gte: thirtyDaysAgo } }] }),
       User.countDocuments({ role: { $ne: PLATFORM_ROLE } }),
       User.countDocuments({ role: { $ne: PLATFORM_ROLE }, status: 'active' }),
       Computer.countDocuments(),
       Computer.countDocuments({ lastHeartbeatAt: { $gte: fiveMinutesAgo } }),
       Organisation.find()
-        .select('name slug plan status limits createdAt')
-        .sort({ createdAt: -1 })
+        .select('org_name name org_id slug location org_type admin_id plan status limits created_at createdAt updated_at updatedAt')
         .lean(),
       User.aggregate([
         { $match: { role: { $ne: PLATFORM_ROLE }, organisationId: { $ne: null } } },
@@ -109,23 +108,34 @@ platformRouter.get('/overview', async (_req: Request, res: Response): Promise<vo
       deviceCountMap.set(String(row._id), row.count);
     }
 
-    const enriched = orgs.map((org) => {
-      const idStr = String(org._id);
-      const usersCount = userCountMap.get(idStr) || 0;
-      const devicesCount = deviceCountMap.get(idStr) || 0;
-      const maxUsers = org.limits?.maxUsers ?? 50;
-      const maxDevices = org.limits?.maxDevices ?? 50;
-      return {
-        id: idStr,
-        name: org.name,
-        slug: org.slug,
-        plan: org.plan,
-        status: org.status,
-        limits: { maxUsers, maxDevices },
-        counts: { users: usersCount, devices: devicesCount },
-        createdAt: org.createdAt,
-      };
-    });
+    const enriched = orgs
+      .map((org) => {
+        const norm = normalizeOrganisationDoc(org);
+        const usersCount = userCountMap.get(norm.id) || 0;
+        const devicesCount = deviceCountMap.get(norm.id) || 0;
+        return {
+          id: norm.id,
+          org_id: norm.org_id,
+          org_name: norm.org_name,
+          location: norm.location,
+          org_type: norm.org_type,
+          admin_id: norm.admin_id,
+          name: norm.org_name,
+          slug: norm.slug,
+          plan: norm.plan,
+          status: norm.status,
+          limits: norm.limits,
+          counts: { users: usersCount, devices: devicesCount },
+          created_at: norm.created_at,
+          updated_at: norm.updated_at,
+          createdAt: norm.created_at,
+        };
+      })
+      .sort((a, b) => {
+        const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+        const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+        return tb - ta;
+      });
 
     const recentTenants = enriched.slice(0, 5);
     const tenantsNearLimits = enriched
@@ -167,7 +177,7 @@ const tenantsQuerySchema = z.object({
   plan: z.enum(['starter', 'business', 'enterprise']).optional(),
   page: z.coerce.number().min(1).default(1),
   pageSize: z.coerce.number().min(1).max(100).default(20),
-  sort: z.enum(['name', 'createdAt', 'plan', 'status', 'users', 'devices']).default('createdAt'),
+  sort: z.enum(['org_name', 'name', 'created_at', 'createdAt', 'plan', 'status', 'users', 'devices']).default('created_at'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
 });
 
@@ -184,16 +194,33 @@ platformRouter.get('/tenants', async (req: Request, res: Response): Promise<void
     }
 
     const { search, status, plan, page, pageSize, sort, sortDir } = parsed.data;
-    const filter: Record<string, unknown> = {};
-    if (status) filter.status = status;
-    if (plan) filter.plan = plan;
+    const andClauses: Record<string, unknown>[] = [];
+    if (status === 'active') {
+      andClauses.push({ $or: [{ status: 'active' }, { status: { $exists: false } }] });
+    } else if (status) {
+      andClauses.push({ status });
+    }
+    if (plan) andClauses.push({ plan });
     if (search && search.trim()) {
       const safe = { $regex: escapeRegex(search.trim()), $options: 'i' };
-      filter.$or = [{ name: safe }, { slug: safe }, { domain: safe }];
+      andClauses.push({
+        $or: [
+          { org_name: safe },
+          { name: safe },
+          { org_id: safe },
+          { slug: safe },
+          { location: safe },
+          { org_type: safe },
+          { domain: safe },
+        ],
+      });
     }
+    const filter = andClauses.length > 0 ? { $and: andClauses } : {};
 
     const [orgs, userCountsAgg, deviceCountsAgg, lastAdminLoginAgg] = await Promise.all([
-      Organisation.find(filter).select('name slug domain plan status limits createdAt').lean(),
+      Organisation.find(filter)
+        .select('org_name name org_id slug location org_type admin_id domain plan status limits created_at createdAt updated_at updatedAt')
+        .lean(),
       User.aggregate([
         { $match: { role: { $ne: PLATFORM_ROLE }, organisationId: { $ne: null } } },
         { $group: { _id: '$organisationId', count: { $sum: 1 } } },
@@ -213,38 +240,43 @@ platformRouter.get('/tenants', async (req: Request, res: Response): Promise<void
     lastAdminLoginAgg.forEach((r) => adminLoginMap.set(String(r._id), r.lastLoginAt));
 
     const rows = orgs.map((org) => {
-      const idStr = String(org._id);
+      const norm = normalizeOrganisationDoc(org);
       return {
-        id: idStr,
-        name: org.name,
-        slug: org.slug,
-        domain: org.domain || '',
-        plan: org.plan,
-        status: org.status,
-        limits: {
-          maxUsers: org.limits?.maxUsers ?? 50,
-          maxDevices: org.limits?.maxDevices ?? 50,
-        },
+        id: norm.id,
+        org_id: norm.org_id,
+        org_name: norm.org_name,
+        location: norm.location,
+        org_type: norm.org_type,
+        admin_id: norm.admin_id,
+        name: norm.org_name,
+        slug: norm.slug,
+        domain: norm.domain,
+        plan: norm.plan,
+        status: norm.status,
+        limits: norm.limits,
         counts: {
-          users: userCountMap.get(idStr) || 0,
-          devices: deviceCountMap.get(idStr) || 0,
+          users: userCountMap.get(norm.id) || 0,
+          devices: deviceCountMap.get(norm.id) || 0,
         },
-        createdAt: org.createdAt,
-        lastAdminLoginAt: adminLoginMap.get(idStr) || null,
+        created_at: norm.created_at,
+        updated_at: norm.updated_at,
+        createdAt: norm.created_at,
+        lastAdminLoginAt: adminLoginMap.get(norm.id) || null,
       };
     });
 
     rows.sort((a, b) => {
       let cmp = 0;
       switch (sort) {
+        case 'org_name':
         case 'name':
-          cmp = a.name.localeCompare(b.name);
+          cmp = (a.org_name || '').localeCompare(b.org_name || '');
           break;
         case 'plan':
-          cmp = a.plan.localeCompare(b.plan);
+          cmp = (a.plan || '').localeCompare(b.plan || '');
           break;
         case 'status':
-          cmp = a.status.localeCompare(b.status);
+          cmp = (a.status || '').localeCompare(b.status || '');
           break;
         case 'users':
           cmp = a.counts.users - b.counts.users;
@@ -252,10 +284,14 @@ platformRouter.get('/tenants', async (req: Request, res: Response): Promise<void
         case 'devices':
           cmp = a.counts.devices - b.counts.devices;
           break;
+        case 'created_at':
         case 'createdAt':
-        default:
-          cmp = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        default: {
+          const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+          cmp = ta - tb;
           break;
+        }
       }
       return sortDir === 'asc' ? cmp : -cmp;
     });
@@ -284,29 +320,37 @@ platformRouter.get('/tenants', async (req: Request, res: Response): Promise<void
 });
 
 // 3. POST /api/v1/platform/tenants
-const createTenantSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .min(2)
-    .max(50)
-    .regex(/^[a-z0-9-]+$/, 'Slug must contain only lowercase letters, numbers, and hyphens'),
-  domain: z.string().trim().optional(),
-  plan: z.enum(['starter', 'business', 'enterprise']).default('starter'),
-  limits: z
-    .object({
-      maxUsers: z.number().int().min(1).max(100000),
-      maxDevices: z.number().int().min(1).max(100000),
-    })
-    .optional(),
-  admin: z.object({
-    fullName: z.string().trim().min(2).max(100),
-    email: z.string().trim().toLowerCase().email(),
-  }),
-  tempPassword: z.string().min(8).max(128).optional(),
-});
+const createTenantSchema = z
+  .object({
+    org_name: z.string().trim().min(2).max(150).optional(),
+    name: z.string().trim().min(2).max(150).optional(),
+    org_id: z.string().trim().min(2).max(80).optional(),
+    slug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .min(2)
+      .max(50)
+      .regex(/^[a-z0-9-]+$/, 'Slug must contain only lowercase letters, numbers, and hyphens')
+      .optional(),
+    location: z.string().trim().max(120).optional(),
+    org_type: z.string().trim().max(80).optional(),
+    domain: z.string().trim().optional(),
+    plan: z.enum(['starter', 'business', 'enterprise']).default('starter'),
+    limits: z
+      .object({
+        maxUsers: z.number().int().min(1).max(100000),
+        maxDevices: z.number().int().min(1).max(100000),
+      })
+      .optional(),
+    admin: z.object({
+      fullName: z.string().trim().min(2).max(100),
+      email: z.string().trim().toLowerCase().email(),
+    }),
+    tempPassword: z.string().min(8).max(128).optional(),
+  })
+  .refine((d) => Boolean(d.org_name || d.name), { message: 'Organisation name (org_name) is required.' })
+  .refine((d) => Boolean(d.org_id || d.slug), { message: 'Organisation identifier (org_id) is required.' });
 
 platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
@@ -320,19 +364,21 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
       return;
     }
 
-    const { name, slug, domain, plan, limits, admin, tempPassword } = parsed.data;
-    const normalizedSlug = slug.toLowerCase();
+    const { org_name, name, org_id, slug, location, org_type, domain, plan, limits, admin, tempPassword } = parsed.data;
+    const resolvedName = (org_name || name || '').trim();
+    const resolvedOrgId = (org_id || slug || '').trim();
+    const normalizedSlug = (slug || resolvedOrgId).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     const normalizedEmail = admin.email.toLowerCase();
 
     const [existingSlug, existingEmail] = await Promise.all([
-      Organisation.findOne({ slug: normalizedSlug }).select('_id').lean(),
+      Organisation.findOne({ $or: [{ slug: normalizedSlug }, { org_id: resolvedOrgId }] }).select('_id').lean(),
       User.findOne({ email: normalizedEmail }).select('_id').lean(),
     ]);
 
     if (existingSlug) {
       res.status(409).json({
         success: false,
-        message: `Organisation slug '${normalizedSlug}' is already in use.`,
+        message: `Organisation identifier '${resolvedOrgId}' is already in use.`,
         errorCode: 'SLUG_ALREADY_EXISTS',
       });
       return;
@@ -354,10 +400,22 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
     let createdAdminId: mongoose.Types.ObjectId | null = null;
 
     const createDocs = async (session?: mongoose.ClientSession) => {
+      const orgObjectId = new mongoose.Types.ObjectId();
+      const adminObjectId = new mongoose.Types.ObjectId();
+      const nowTs = new Date();
+
       const [org] = await Organisation.create(
         [
           {
-            name,
+            _id: orgObjectId,
+            org_name: resolvedName,
+            org_id: resolvedOrgId,
+            location: location || undefined,
+            org_type: org_type || undefined,
+            admin_id: adminObjectId,
+            created_at: nowTs,
+            updated_at: nowTs,
+            name: resolvedName,
             slug: normalizedSlug,
             domain: domain || undefined,
             plan,
@@ -382,7 +440,8 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
       const [adminUser] = await User.create(
         [
           {
-            organisationId: org._id,
+            _id: adminObjectId,
+            organisationId: orgObjectId,
             name: admin.fullName,
             email: normalizedEmail,
             passwordHash,
@@ -430,6 +489,8 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
     const createdOrg = result!.org;
     const createdAdmin = result!.adminUser;
 
+    const normCreated = normalizeOrganisationDoc(createdOrg);
+
     void logAuditEvent({
       organisationId: createdOrg._id,
       userId: req.user?.userId,
@@ -440,7 +501,7 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
       severity: 'info',
       resourceType: 'Organisation',
       resourceId: createdOrg._id.toString(),
-      description: `Created tenant '${createdOrg.name}' (${createdOrg.slug}) with admin ${createdAdmin.email}`,
+      description: `Created tenant '${normCreated.org_name}' (${normCreated.org_id}) with admin ${createdAdmin.email}`,
       details: { plan, limits: effectiveLimits },
       req,
     });
@@ -449,16 +510,7 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
       success: true,
       message: 'Tenant created successfully.',
       data: {
-        tenant: {
-          id: createdOrg._id,
-          name: createdOrg.name,
-          slug: createdOrg.slug,
-          domain: createdOrg.domain || '',
-          plan: createdOrg.plan,
-          status: createdOrg.status,
-          limits: createdOrg.limits,
-          createdAt: createdOrg.createdAt,
-        },
+        tenant: normCreated,
         admin: {
           id: createdAdmin._id,
           name: createdAdmin.name,
@@ -490,7 +542,9 @@ platformRouter.get('/tenants/:id', async (req: Request, res: Response): Promise<
 
     const orgId = new mongoose.Types.ObjectId(id);
     const [org, userCount, deviceCount, adminCount, lastAdmin, recentAudit] = await Promise.all([
-      Organisation.findById(orgId).select('name slug domain plan status limits settings createdAt updatedAt').lean(),
+      Organisation.findById(orgId)
+        .select('org_name name org_id slug location org_type admin_id domain plan status limits settings created_at createdAt updated_at updatedAt')
+        .lean(),
       User.countDocuments({ organisationId: orgId, role: { $ne: PLATFORM_ROLE } }),
       Computer.countDocuments({ organisationId: orgId }),
       User.countDocuments({ organisationId: orgId, role: 'admin', status: 'active' }),
@@ -510,27 +564,19 @@ platformRouter.get('/tenants/:id', async (req: Request, res: Response): Promise<
       return;
     }
 
+    const norm = normalizeOrganisationDoc(org);
     res.json({
       success: true,
       data: {
-        id: String(org._id),
-        name: org.name,
-        slug: org.slug,
-        domain: org.domain || '',
-        plan: org.plan,
-        status: org.status,
-        limits: {
-          maxUsers: org.limits?.maxUsers ?? 50,
-          maxDevices: org.limits?.maxDevices ?? 50,
-        },
+        ...norm,
         counts: {
           users: userCount,
           devices: deviceCount,
           activeAdmins: adminCount,
         },
         lastAdminLoginAt: lastAdmin?.lastLoginAt || null,
-        createdAt: org.createdAt,
-        updatedAt: org.updatedAt,
+        createdAt: norm.created_at,
+        updatedAt: norm.updated_at,
         recentAudit: recentAudit.map((a) => ({
           id: String(a._id),
           actorName: a.actorName,
@@ -550,7 +596,10 @@ platformRouter.get('/tenants/:id', async (req: Request, res: Response): Promise<
 });
 
 const updateTenantSchema = z.object({
-  name: z.string().trim().min(2).max(100).optional(),
+  org_name: z.string().trim().min(2).max(150).optional(),
+  name: z.string().trim().min(2).max(150).optional(),
+  location: z.string().trim().max(120).optional(),
+  org_type: z.string().trim().max(80).optional(),
   domain: z.string().trim().optional(),
   plan: z.enum(['starter', 'business', 'enterprise']).optional(),
   status: z.enum(['active', 'suspended']).optional(),
@@ -587,7 +636,13 @@ platformRouter.patch('/tenants/:id', platformWriteRateLimiter, async (req: Reque
     }
 
     const prevStatus = org.status;
-    if (parsed.data.name !== undefined) org.name = parsed.data.name;
+    if (parsed.data.org_name !== undefined || parsed.data.name !== undefined) {
+      const nextName = (parsed.data.org_name ?? parsed.data.name)!;
+      org.org_name = nextName;
+      org.name = nextName;
+    }
+    if (parsed.data.location !== undefined) org.location = parsed.data.location;
+    if (parsed.data.org_type !== undefined) org.org_type = parsed.data.org_type;
     if (parsed.data.domain !== undefined) org.domain = parsed.data.domain;
     if (parsed.data.plan !== undefined) org.plan = parsed.data.plan;
     if (parsed.data.status !== undefined) org.status = parsed.data.status;
@@ -597,9 +652,11 @@ platformRouter.patch('/tenants/:id', platformWriteRateLimiter, async (req: Reque
         maxDevices: parsed.data.limits.maxDevices ?? org.limits?.maxDevices ?? 50,
       };
     }
+    org.updated_at = new Date();
 
     await org.save();
 
+    const norm = normalizeOrganisationDoc(org);
     const suspendedNow = prevStatus !== 'suspended' && org.status === 'suspended';
     void logAuditEvent({
       organisationId: org._id,
@@ -612,8 +669,8 @@ platformRouter.patch('/tenants/:id', platformWriteRateLimiter, async (req: Reque
       resourceType: 'Organisation',
       resourceId: org._id.toString(),
       description: suspendedNow
-        ? `Suspended tenant '${org.name}' (${org.slug})`
-        : `Updated tenant '${org.name}' (${org.slug})`,
+        ? `Suspended tenant '${norm.org_name}' (${norm.org_id})`
+        : `Updated tenant '${norm.org_name}' (${norm.org_id})`,
       details: { changedFields: Object.keys(parsed.data), status: org.status, plan: org.plan },
       req,
     });
@@ -621,15 +678,7 @@ platformRouter.patch('/tenants/:id', platformWriteRateLimiter, async (req: Reque
     res.json({
       success: true,
       message: 'Tenant updated successfully.',
-      data: {
-        id: String(org._id),
-        name: org.name,
-        slug: org.slug,
-        domain: org.domain || '',
-        plan: org.plan,
-        status: org.status,
-        limits: org.limits,
-      },
+      data: norm,
     });
   } catch (error) {
     logger.error(`Platform update tenant error: ${(error as Error).message}`);
@@ -1146,7 +1195,7 @@ platformRouter.get('/audit-logs', async (req: Request, res: Response): Promise<v
     const [total, logs] = await Promise.all([
       AuditLog.countDocuments(filter),
       AuditLog.find(filter)
-        .populate('organisationId', 'name slug')
+        .populate('organisationId', 'org_name name org_id slug')
         .sort({ createdAt: -1 })
         .skip((page - 1) * pageSize)
         .limit(pageSize)
@@ -1157,10 +1206,18 @@ platformRouter.get('/audit-logs', async (req: Request, res: Response): Promise<v
     res.json({
       success: true,
       data: logs.map((l) => {
-        const orgPop = l.organisationId as unknown as { _id?: unknown; name?: string; slug?: string } | null;
+        const orgPop = l.organisationId as unknown as {
+          _id?: unknown;
+          org_name?: string;
+          name?: string;
+          org_id?: string;
+          slug?: string;
+        } | null;
+        const tName = orgPop ? orgPop.org_name || orgPop.name || '' : '';
+        const tSlug = orgPop ? orgPop.org_id || orgPop.slug || '' : '';
         return {
           id: String(l._id),
-          tenant: orgPop && orgPop.name ? { id: String(orgPop._id), name: orgPop.name, slug: orgPop.slug } : null,
+          tenant: orgPop && tName ? { id: String(orgPop._id), name: tName, slug: tSlug } : null,
           actorName: l.actorName,
           actorEmail: l.actorEmail || '',
           action: l.action,

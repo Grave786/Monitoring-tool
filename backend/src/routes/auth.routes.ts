@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { Organisation } from '../models/Organisation.js';
+import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
 import { hashPassword, generateTokenPair, verifyRefreshToken, verifyAccessToken } from '../utils/auth.js';
 import { Computer } from '../models/Computer.js';
@@ -59,8 +59,11 @@ authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Resp
 
     const { organisationName, organisationSlug, adminName, adminEmail, adminPassword, plan } = parsed.data;
 
-    // Check if organization slug is already in use
-    const existingOrg = await Organisation.findOne({ slug: organisationSlug.toLowerCase() });
+    // Check if organization slug or org_id is already in use
+    const normalizedSlug = organisationSlug.toLowerCase();
+    const existingOrg = await Organisation.findOne({
+      $or: [{ slug: normalizedSlug }, { org_id: organisationSlug }],
+    });
     if (existingOrg) {
       res.status(409).json({
         success: false,
@@ -70,12 +73,17 @@ authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Resp
       return;
     }
 
+    const nowTs = new Date();
     // Create Organisation
     const organisation = await Organisation.create({
+      org_name: organisationName,
+      org_id: normalizedSlug,
       name: organisationName,
-      slug: organisationSlug.toLowerCase(),
+      slug: normalizedSlug,
       plan,
       status: 'active',
+      created_at: nowTs,
+      updated_at: nowTs,
     });
 
     // Hash admin password
@@ -92,6 +100,9 @@ authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Resp
       department: 'Executive',
       designation: 'Tenant Administrator',
     });
+
+    organisation.admin_id = adminUser._id as any;
+    await organisation.save();
 
     // Generate JWT pair
     const tokens = generateTokenPair({
@@ -130,13 +141,7 @@ authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Resp
           department: adminUser.department,
           designation: adminUser.designation,
         },
-        organisation: {
-          id: organisation._id,
-          name: organisation.name,
-          slug: organisation.slug,
-          plan: organisation.plan,
-          settings: organisation.settings,
-        },
+        organisation: normalizeOrganisationDoc(organisation),
       },
     });
   } catch (error) {
@@ -172,7 +177,10 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
 
     let targetOrgId;
     if (organisationSlug) {
-      const org = await Organisation.findOne({ slug: organisationSlug.toLowerCase(), status: 'active' });
+      const org = await Organisation.findOne({
+        $or: [{ slug: organisationSlug.toLowerCase() }, { org_id: organisationSlug.trim() }],
+        status: { $ne: 'suspended' },
+      });
       if (!org) {
         res.status(404).json({
           success: false,
@@ -212,7 +220,15 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       return;
     }
 
-    if (user.status !== 'active') {
+    const normalizedStatus = String(user.status || '').trim().toLowerCase();
+    const isExplicitlyDisabled = user.isActive === false;
+    const isAccountAllowed =
+      !isExplicitlyDisabled &&
+      (normalizedStatus === 'active' ||
+        normalizedStatus === 'approved' ||
+        (normalizedStatus === '' && user.isActive === true));
+
+    if (!isAccountAllowed) {
       logAuditEvent({
         organisationId: user.organisationId ?? undefined,
         userId: user._id,
@@ -234,7 +250,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       return;
     }
 
-    const isMatch = await user.comparePassword(password);
+    const isMatch = user.passwordHash ? await user.comparePassword(password) : false;
     if (!isMatch) {
       logAuditEvent({
         organisationId: user.organisationId ?? undefined,
@@ -306,9 +322,9 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       return;
     }
 
-    // Fetch user's organisation
+    // Fetch user's organisation (do not classify missing status on legacy orgs as suspended)
     const organisation = await Organisation.findById(user.organisationId);
-    if (!organisation || organisation.status !== 'active') {
+    if (!organisation || organisation.status === 'suspended') {
       res.status(403).json({
         success: false,
         message: 'Organisation is suspended or unavailable.',
@@ -359,13 +375,8 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
           department: user.department,
           designation: user.designation,
         },
-        organisation: {
-          id: organisation._id,
-          name: organisation.name,
-          slug: organisation.slug,
-          plan: organisation.plan,
-          settings: organisation.settings,
-        },
+        organisation: normalizeOrganisationDoc(organisation),
+        permissions,
       },
     });
   } catch (error) {
@@ -560,14 +571,7 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
           permissions,
           createdAt: user.createdAt,
         },
-        organisation: {
-          id: organisation._id,
-          name: organisation.name,
-          slug: organisation.slug,
-          plan: organisation.plan,
-          settings: organisation.settings,
-          status: organisation.status,
-        },
+        organisation: normalizeOrganisationDoc(organisation),
         role: user.role,
         permissions,
       },

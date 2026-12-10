@@ -16,7 +16,8 @@ export interface IUser extends Document {
   createdBy?: Types.ObjectId;
   mustChangePassword?: boolean;
   passwordChangedAt?: Date;
-  status: 'active' | 'inactive' | 'suspended';
+  isActive?: boolean;
+  status: 'active' | 'inactive' | 'suspended' | 'pending' | 'approved';
   lastLoginAt?: Date;
   comparePassword(candidatePassword: string): Promise<boolean>;
   createdAt: Date;
@@ -97,9 +98,12 @@ const UserSchema = new Schema<IUser>(
     },
     status: {
       type: String,
-      enum: ['active', 'inactive', 'suspended'],
+      enum: ['active', 'inactive', 'suspended', 'pending', 'approved'],
       default: 'active',
       index: true,
+    },
+    isActive: {
+      type: Boolean,
     },
     lastLoginAt: {
       type: Date,

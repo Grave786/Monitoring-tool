@@ -222,11 +222,12 @@ export async function purgeExpiredTenantData(
     },
   });
 
-  logger.info(`Retention purge completed for '${org.name}': ${screenshotsDeleted} screenshots (${mbFreed} MB), ${systemEventsRes.deletedCount} system events.`);
+  const orgDisplayName = org.org_name || org.name || 'Organisation';
+  logger.info(`Retention purge completed for '${orgDisplayName}': ${screenshotsDeleted} screenshots (${mbFreed} MB), ${systemEventsRes.deletedCount} system events.`);
 
   return {
     organisationId: org._id.toString(),
-    organisationName: org.name,
+    organisationName: orgDisplayName,
     retentionDays,
     cutoffDate: cutoffDate.toISOString(),
     purged: {

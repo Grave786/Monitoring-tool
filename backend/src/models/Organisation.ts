@@ -1,4 +1,4 @@
-import mongoose, { Document, Schema } from 'mongoose';
+import mongoose, { Document, Schema, Types } from 'mongoose';
 
 export interface IOrganisationSettings {
   defaultMonitoringLevel: 'level_1' | 'level_2';
@@ -23,29 +23,65 @@ export interface IOrganisationLimits {
 }
 
 export interface IOrganisation extends Document {
-  name: string;
-  slug: string;
+  org_name: string;
+  location?: string;
+  org_type?: string;
+  admin_id?: Types.ObjectId;
+  org_id: string;
+  created_at?: Date;
+  updated_at?: Date;
+  // Compatibility fields present on newer/seeded documents
+  name?: string;
+  slug?: string;
   domain?: string;
   plan: 'starter' | 'business' | 'enterprise';
-  status: 'active' | 'suspended' | 'trial';
+  status?: 'active' | 'suspended' | 'trial';
   limits: IOrganisationLimits;
   settings: IOrganisationSettings;
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const OrganisationSchema = new Schema<IOrganisation>(
   {
+    org_name: {
+      type: String,
+      trim: true,
+      maxlength: 150,
+    },
+    location: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+    },
+    org_type: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+    },
+    admin_id: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      index: true,
+    },
+    org_id: {
+      type: String,
+      trim: true,
+      index: true,
+    },
+    created_at: {
+      type: Date,
+    },
+    updated_at: {
+      type: Date,
+    },
     name: {
       type: String,
-      required: true,
       trim: true,
-      maxlength: 100,
+      maxlength: 150,
     },
     slug: {
       type: String,
-      required: true,
-      unique: true,
       lowercase: true,
       trim: true,
       index: true,
@@ -125,8 +161,71 @@ const OrganisationSchema = new Schema<IOrganisation>(
     },
   },
   {
+    collection: 'organisations',
     timestamps: true,
   }
 );
+
+export interface NormalizedOrganisation {
+  id: string;
+  org_id: string;
+  org_name: string;
+  location: string;
+  org_type: string;
+  admin_id: string | null;
+  created_at: Date | null;
+  updated_at: Date | null;
+  name: string;
+  slug: string;
+  domain: string;
+  plan: 'starter' | 'business' | 'enterprise';
+  status: 'active' | 'suspended' | 'trial';
+  limits: IOrganisationLimits;
+  settings: IOrganisationSettings;
+}
+
+export function normalizeOrganisationDoc(org: any): NormalizedOrganisation {
+  const orgName = org?.org_name || org?.name || 'Unnamed Organisation';
+  const orgId = org?.org_id || org?.slug || String(org?._id || '');
+  const resolvedStatus: 'active' | 'suspended' | 'trial' =
+    org?.status === 'suspended' ? 'suspended' : org?.status === 'trial' ? 'trial' : 'active';
+  const rawSettings = org?.settings || {};
+
+  return {
+    id: String(org?._id || ''),
+    org_id: orgId,
+    org_name: orgName,
+    location: org?.location || '',
+    org_type: org?.org_type || '',
+    admin_id: org?.admin_id ? String(org.admin_id) : null,
+    created_at: org?.created_at || org?.createdAt || null,
+    updated_at: org?.updated_at || org?.updatedAt || null,
+    name: orgName,
+    slug: org?.slug || orgId,
+    domain: org?.domain || '',
+    plan: org?.plan || 'starter',
+    status: resolvedStatus,
+    limits: {
+      maxUsers: org?.limits?.maxUsers ?? 50,
+      maxDevices: org?.limits?.maxDevices ?? 50,
+    },
+    settings: {
+      defaultMonitoringLevel: rawSettings.defaultMonitoringLevel || 'level_1',
+      screenshotIntervalSeconds: rawSettings.screenshotIntervalSeconds ?? 300,
+      dataRetentionDays: rawSettings.dataRetentionDays ?? 90,
+      idleThresholdSeconds: rawSettings.idleThresholdSeconds ?? 180,
+      shiftStart: rawSettings.shiftStart || '10:00',
+      shiftEnd: rawSettings.shiftEnd || '19:00',
+      lateAfter: rawSettings.lateAfter || '10:10',
+      earlyBefore: rawSettings.earlyBefore || '18:55',
+      managerScope: rawSettings.managerScope || 'team',
+      workHours: {
+        startTime: rawSettings.workHours?.startTime || '09:00',
+        endTime: rawSettings.workHours?.endTime || '18:00',
+        timezone: rawSettings.workHours?.timezone || 'UTC',
+      },
+    },
+  };
+}
 
 export const Organisation = mongoose.model<IOrganisation>('Organisation', OrganisationSchema);

@@ -68,6 +68,13 @@ export interface OrganisationSettings {
 
 export interface Organisation {
   id: string;
+  org_id?: string;
+  org_name?: string;
+  location?: string;
+  org_type?: string;
+  admin_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
   name: string;
   slug: string;
   domain?: string;
@@ -1518,28 +1525,45 @@ export interface PlatformOverviewResponse {
   };
   recentTenants: {
     id: string;
+    org_id: string;
+    org_name: string;
+    location: string;
+    org_type: string;
+    admin_id: string | null;
     name: string;
     slug: string;
     plan: 'starter' | 'business' | 'enterprise';
     status: 'active' | 'suspended' | 'trial';
     limits: { maxUsers: number; maxDevices: number };
     counts: { users: number; devices: number };
+    created_at: string | null;
     createdAt: string;
   }[];
   tenantsNearLimits: {
     id: string;
+    org_id: string;
+    org_name: string;
+    location: string;
+    org_type: string;
+    admin_id: string | null;
     name: string;
     slug: string;
     plan: 'starter' | 'business' | 'enterprise';
     status: 'active' | 'suspended' | 'trial';
     limits: { maxUsers: number; maxDevices: number };
     counts: { users: number; devices: number };
+    created_at: string | null;
     createdAt: string;
   }[];
 }
 
 export interface PlatformTenantRow {
   id: string;
+  org_id: string;
+  org_name: string;
+  location: string;
+  org_type: string;
+  admin_id: string | null;
   name: string;
   slug: string;
   domain: string;
@@ -1547,6 +1571,8 @@ export interface PlatformTenantRow {
   status: 'active' | 'suspended' | 'trial';
   limits: { maxUsers: number; maxDevices: number };
   counts: { users: number; devices: number };
+  created_at: string | null;
+  updated_at: string | null;
   createdAt: string;
   lastAdminLoginAt: string | null;
 }
@@ -1627,8 +1653,12 @@ export async function fetchPlatformTenants(params?: {
 }
 
 export async function createPlatformTenant(payload: {
-  name: string;
-  slug: string;
+  org_name: string;
+  org_id: string;
+  location?: string;
+  org_type?: string;
+  name?: string;
+  slug?: string;
   domain?: string;
   plan: 'starter' | 'business' | 'enterprise';
   limits?: { maxUsers: number; maxDevices: number };
@@ -1659,7 +1689,10 @@ export async function fetchPlatformTenantDetail(id: string): Promise<PlatformTen
 export async function updatePlatformTenant(
   id: string,
   payload: {
+    org_name?: string;
     name?: string;
+    location?: string;
+    org_type?: string;
     domain?: string;
     plan?: 'starter' | 'business' | 'enterprise';
     status?: 'active' | 'suspended';

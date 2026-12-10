@@ -116,7 +116,10 @@ browserActivityRouter.post('/sync', async (req: Request, res: Response): Promise
 
     // If userId not determined from computer assignment, try resolving from active user in org
     if (!targetUserId) {
-      const firstUser = await User.findOne({ organisationId: orgId, isActive: true }).select('_id');
+      const firstUser = await User.findOne({
+        organisationId: orgId,
+        $or: [{ status: 'active' }, { isActive: true }],
+      }).select('_id');
       if (firstUser) {
         targetUserId = firstUser._id.toString();
       } else {

@@ -151,9 +151,12 @@ export const PlatformOverviewPage: React.FC<PlatformOverviewPageProps> = ({ onNa
                   className="w-full p-4 flex items-center justify-between gap-3 hover:bg-slate-800/30 transition text-left"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-100 truncate">{t.name}</p>
+                    <p className="text-xs font-semibold text-slate-100 truncate">{t.org_name || t.name}</p>
                     <p className="text-[11px] text-slate-400 font-mono truncate">
-                      {t.slug} &bull; {t.plan}
+                      {t.org_id || t.slug}
+                      {t.location ? ` • ${t.location}` : ''}
+                      {t.org_type ? ` • ${t.org_type}` : ''}
+                      {` • ${t.plan}`}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
@@ -166,7 +169,9 @@ export const PlatformOverviewPage: React.FC<PlatformOverviewPageProps> = ({ onNa
                     >
                       {t.status}
                     </span>
-                    <p className="text-[10px] text-slate-500 mt-1">{formatIstDate(t.createdAt)}</p>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      {(t.created_at || t.createdAt) ? formatIstDate(t.created_at || t.createdAt) : '—'}
+                    </p>
                   </div>
                 </button>
               ))
@@ -194,8 +199,8 @@ export const PlatformOverviewPage: React.FC<PlatformOverviewPageProps> = ({ onNa
                   className="w-full p-4 flex items-center justify-between gap-4 hover:bg-slate-800/30 transition text-left"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-100 truncate">{t.name}</p>
-                    <p className="text-[11px] text-slate-400 font-mono">{t.slug}</p>
+                    <p className="text-xs font-semibold text-slate-100 truncate">{t.org_name || t.name}</p>
+                    <p className="text-[11px] text-slate-400 font-mono">{t.org_id || t.slug}</p>
                   </div>
                   <div className="text-right text-[11px] shrink-0 space-y-0.5">
                     <p className="text-slate-300">

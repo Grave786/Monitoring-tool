@@ -139,11 +139,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
       <div className="p-4 border-t border-slate-800/80 bg-slate-900/60">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-brand-400">
-            {organisation?.name ? organisation.name.substring(0, 2).toUpperCase() : 'MT'}
+            {(organisation?.org_name || organisation?.name) ? (organisation.org_name || organisation.name).substring(0, 2).toUpperCase() : 'MT'}
           </div>
           <div className="overflow-hidden">
-            <p className="text-xs font-semibold text-slate-200 truncate">{organisation?.name || 'Organisation'}</p>
-            <p className="text-[10px] text-slate-400 truncate">Tenant: {organisation?.slug || 'default'}</p>
+            <p className="text-xs font-semibold text-slate-200 truncate">{organisation?.org_name || organisation?.name || 'Organisation'}</p>
+            <p className="text-[10px] text-slate-400 truncate">Tenant: {organisation?.org_id || organisation?.slug || 'default'}</p>
           </div>
         </div>
       </div>

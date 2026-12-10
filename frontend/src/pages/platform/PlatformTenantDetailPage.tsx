@@ -61,6 +61,8 @@ export const PlatformTenantDetailPage: React.FC<PlatformTenantDetailPageProps> =
   });
 
   const [name, setName] = useState('');
+  const [location, setLocation] = useState('');
+  const [orgType, setOrgType] = useState('');
   const [domain, setDomain] = useState('');
   const [plan, setPlan] = useState<'starter' | 'business' | 'enterprise'>('starter');
   const [maxUsers, setMaxUsers] = useState(50);
@@ -80,7 +82,9 @@ export const PlatformTenantDetailPage: React.FC<PlatformTenantDetailPageProps> =
 
   useEffect(() => {
     if (!tenant) return;
-    setName(tenant.name);
+    setName(tenant.org_name || tenant.name || '');
+    setLocation(tenant.location || '');
+    setOrgType(tenant.org_type || '');
     setDomain(tenant.domain || '');
     setPlan(tenant.plan);
     setMaxUsers(tenant.limits.maxUsers);
@@ -94,7 +98,10 @@ export const PlatformTenantDetailPage: React.FC<PlatformTenantDetailPageProps> =
     setSaveErr(null);
     try {
       await updatePlatformTenant(tenantId, {
+        org_name: name.trim(),
         name: name.trim(),
+        location: location.trim(),
+        org_type: orgType.trim(),
         domain: domain.trim(),
         plan,
         limits: { maxUsers, maxDevices },
@@ -194,8 +201,8 @@ export const PlatformTenantDetailPage: React.FC<PlatformTenantDetailPageProps> =
         <>
           <PageHeader
             icon={<Building2 className="w-6 h-6" />}
-            title={tenant.name}
-            description={`Slug: ${tenant.slug} • Users: ${tenant.counts.users}/${tenant.limits.maxUsers} • Devices: ${tenant.counts.devices}/${tenant.limits.maxDevices}`}
+            title={tenant.org_name || tenant.name}
+            description={`Org ID: ${tenant.org_id || tenant.slug}${tenant.location ? ` • ${tenant.location}` : ''}${tenant.org_type ? ` • ${tenant.org_type}` : ''} • Users: ${tenant.counts.users}/${tenant.limits.maxUsers} • Devices: ${tenant.counts.devices}/${tenant.limits.maxDevices}`}
             actions={
               <button
                 type="button"
@@ -236,13 +243,34 @@ export const PlatformTenantDetailPage: React.FC<PlatformTenantDetailPageProps> =
               <h2 className="text-xs font-semibold text-white uppercase tracking-wider">Organisation & Limits</h2>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Name</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Organisation Name (org_name)</label>
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full h-10 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-brand-500"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Location</label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Organisation Type</label>
+                  <input
+                    type="text"
+                    value={orgType}
+                    onChange={(e) => setOrgType(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -79,7 +79,7 @@ export const OrganisationSettingsPage: React.FC = () => {
 
   useEffect(() => {
     if (org) {
-      setName(org.name || '');
+      setName(org.org_name || org.name || '');
       setDomain(org.domain || '');
       if (org.settings) {
         setDefaultLevel(org.settings.defaultMonitoringLevel || 'level_1');

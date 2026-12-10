@@ -116,7 +116,10 @@ screenshotRouter.post('/upload', async (req: Request, res: Response): Promise<vo
 
     // Resolve target user if not explicitly mapped
     if (!targetUserId) {
-      const firstUser = await User.findOne({ organisationId: orgId, isActive: true }).select('_id');
+      const firstUser = await User.findOne({
+        organisationId: orgId,
+        $or: [{ status: 'active' }, { isActive: true }],
+      }).select('_id');
       if (firstUser) {
         targetUserId = firstUser._id.toString();
       } else {

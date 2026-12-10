@@ -30,6 +30,8 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({ isOpen, on
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
+  const [location, setLocation] = useState('');
+  const [orgType, setOrgType] = useState('');
   const [domain, setDomain] = useState('');
   const [plan, setPlan] = useState<'starter' | 'business' | 'enterprise'>('starter');
   const [maxUsers, setMaxUsers] = useState(25);
@@ -51,6 +53,8 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({ isOpen, on
     setName('');
     setSlug('');
     setSlugEdited(false);
+    setLocation('');
+    setOrgType('');
     setDomain('');
     setPlan('starter');
     setMaxUsers(25);
@@ -118,6 +122,10 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({ isOpen, on
     setLoading(true);
     try {
       const res = await createPlatformTenant({
+        org_name: name.trim(),
+        org_id: slug.trim().toLowerCase(),
+        location: location.trim() || undefined,
+        org_type: orgType.trim() || undefined,
         name: name.trim(),
         slug: slug.trim().toLowerCase(),
         domain: domain.trim() || undefined,
@@ -127,7 +135,7 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({ isOpen, on
         tempPassword: autoGeneratePw ? undefined : tempPassword,
       });
       setCreatedResult({
-        tenantName: res.tenant.name,
+        tenantName: res.tenant.org_name || res.tenant.name,
         adminEmail: res.admin.email,
         tempPassword: res.temporaryPassword,
       });
@@ -208,7 +216,7 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({ isOpen, on
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Slug</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Org ID / Slug</label>
                 <input
                   type="text"
                   value={slug}
@@ -218,6 +226,29 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({ isOpen, on
                   }}
                   placeholder="acme-corp"
                   className="w-full h-10 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Location (Optional)</label>
+                <input
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="Jaipur"
+                  className="w-full h-10 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-brand-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Org Type (Optional)</label>
+                <input
+                  type="text"
+                  value={orgType}
+                  onChange={(e) => setOrgType(e.target.value)}
+                  placeholder="IT"
+                  className="w-full h-10 px-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-brand-500"
                 />
               </div>
               <div>

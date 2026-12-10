@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { Organisation } from '../models/Organisation.js';
+import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
 import { Computer } from '../models/Computer.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
@@ -31,7 +31,7 @@ organisationRouter.get('/current', async (req: Request, res: Response): Promise<
 
     res.json({
       success: true,
-      data: org,
+      data: normalizeOrganisationDoc(org),
     });
   } catch (error) {
     logger.error(`Error fetching organisation: ${(error as Error).message}`);
@@ -51,7 +51,10 @@ function toMinutes(hhmm: string): number {
 }
 
 const updateSettingsSchema = z.object({
-  name: z.string().min(2).max(100).optional(),
+  org_name: z.string().min(2).max(150).optional(),
+  name: z.string().min(2).max(150).optional(),
+  location: z.string().max(120).optional(),
+  org_type: z.string().max(80).optional(),
   domain: z.string().optional(),
   settings: z.object({
     defaultMonitoringLevel: z.enum(['level_1', 'level_2']).optional(),
@@ -93,8 +96,15 @@ organisationRouter.patch('/current', requirePermission('org.settings.write'), as
       return;
     }
 
-    if (parsed.data.name) org.name = parsed.data.name;
+    if (parsed.data.org_name || parsed.data.name) {
+      const nextName = parsed.data.org_name || parsed.data.name!;
+      org.org_name = nextName;
+      org.name = nextName;
+    }
+    if (parsed.data.location !== undefined) org.location = parsed.data.location;
+    if (parsed.data.org_type !== undefined) org.org_type = parsed.data.org_type;
     if (parsed.data.domain !== undefined) org.domain = parsed.data.domain;
+    org.updated_at = new Date();
     if (parsed.data.settings) {
       const nextShiftStart = parsed.data.settings.shiftStart ?? org.settings.shiftStart ?? '10:00';
       const nextLateAfter = parsed.data.settings.lateAfter ?? org.settings.lateAfter ?? '10:10';
@@ -138,6 +148,7 @@ organisationRouter.patch('/current', requirePermission('org.settings.write'), as
 
     await org.save();
 
+    const normOrg = normalizeOrganisationDoc(org);
     logAuditEvent({
       req,
       action: parsed.data.settings ? 'MONITORING_POLICY_CHANGED' : 'ORGANISATION_UPDATED',
@@ -145,7 +156,7 @@ organisationRouter.patch('/current', requirePermission('org.settings.write'), as
       severity: 'warning',
       resourceType: 'Organisation',
       resourceId: org._id.toString(),
-      description: `Updated organisation compliance policies and settings for '${org.name}'`,
+      description: `Updated organisation compliance policies and settings for '${normOrg.org_name}'`,
       details: {
         defaultLevel: parsed.data.settings?.defaultMonitoringLevel,
         screenshotInterval: parsed.data.settings?.screenshotIntervalSeconds,
@@ -156,7 +167,7 @@ organisationRouter.patch('/current', requirePermission('org.settings.write'), as
     res.json({
       success: true,
       message: 'Organisation settings updated successfully.',
-      data: org,
+      data: normOrg,
     });
   } catch (error) {
     logger.error(`Error updating organisation: ${(error as Error).message}`);

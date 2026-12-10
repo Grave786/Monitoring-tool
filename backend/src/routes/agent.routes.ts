@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { Computer } from '../models/Computer.js';
-import { Organisation } from '../models/Organisation.js';
+import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
 import { Role, BUILT_IN_ROLES } from '../models/Role.js';
 import { generateSecureDeviceToken } from '../utils/auth.js';
@@ -46,10 +46,12 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
     if (organisationId) {
       targetOrg = await Organisation.findById(organisationId);
     } else if (organisationSlug) {
-      targetOrg = await Organisation.findOne({ slug: organisationSlug.toLowerCase() });
+      targetOrg = await Organisation.findOne({
+        $or: [{ slug: organisationSlug.toLowerCase() }, { org_id: organisationSlug.trim() }],
+      });
     } else {
-      // Fallback: Default to first active organisation if none specified in single-org dev environments
-      targetOrg = await Organisation.findOne({ status: 'active' });
+      // Fallback: Default to first non-suspended organisation if none specified in single-org dev environments
+      targetOrg = await Organisation.findOne({ status: { $ne: 'suspended' } });
     }
 
     if (!targetOrg) {
@@ -199,13 +201,14 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
       });
     }
 
+    const normOrg = normalizeOrganisationDoc(targetOrg);
     res.status(200).json({
       success: true,
       message: 'Agent device paired and verified successfully.',
       data: {
         deviceToken: computer.deviceToken,
         organisationId: targetOrg._id,
-        organisationName: targetOrg.name,
+        organisationName: normOrg.org_name,
         computerId: computer._id,
         monitoringLevel: computer.monitoringLevel,
         settings: {
