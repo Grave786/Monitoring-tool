@@ -24,7 +24,7 @@ import { PlatformTenantsPage } from './pages/platform/PlatformTenantsPage';
 import { PlatformTenantDetailPage } from './pages/platform/PlatformTenantDetailPage';
 import { PlatformAdminsPage } from './pages/platform/PlatformAdminsPage';
 import { PlatformAuditLogsPage } from './pages/platform/PlatformAuditLogsPage';
-import { fetchSystemHealth } from './services/api';
+import { fetchSystemHealth, changeMyPassword } from './services/api';
 import { APP_NAME } from './constants/brand';
 
 function normalizePath(pathname: string): string {
@@ -48,7 +48,12 @@ const PAGE_TITLES: Record<string, string> = {
 };
 
 const AppShell: React.FC = () => {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading, refreshProfile, logout } = useAuth();
+  const [forceCurrentPwd, setForceCurrentPwd] = useState('');
+  const [forceNewPwd, setForceNewPwd] = useState('');
+  const [forceConfirmPwd, setForceConfirmPwd] = useState('');
+  const [forcePwdError, setForcePwdError] = useState<string | null>(null);
+  const [forcePwdSaving, setForcePwdSaving] = useState(false);
   const [currentPath, setCurrentPath] = useState<string>(() => normalizePath(window.location.pathname));
   const [profileTab, setProfileTab] = useState<ProfileTab>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -302,6 +307,99 @@ const AppShell: React.FC = () => {
           {renderActivePage()}
         </main>
       </div>
+
+      {user?.mustChangePassword && (user.role === 'super_admin' || user.role === 'admin') && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6">
+            <h3 className="text-base font-bold text-white mb-1">Password Change Required</h3>
+            <p className="text-xs text-slate-400 mb-4">
+              You signed in with a temporary password. Please set a new password (at least 8 characters) to continue.
+            </p>
+            {forcePwdError && (
+              <div className="mb-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                {forcePwdError}
+              </div>
+            )}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setForcePwdError(null);
+                if (forceNewPwd.length < 8) {
+                  setForcePwdError('New password must be at least 8 characters.');
+                  return;
+                }
+                if (forceNewPwd !== forceConfirmPwd) {
+                  setForcePwdError('New passwords do not match.');
+                  return;
+                }
+                setForcePwdSaving(true);
+                try {
+                  await changeMyPassword({
+                    currentPassword: forceCurrentPwd,
+                    newPassword: forceNewPwd,
+                  });
+                  setForceCurrentPwd('');
+                  setForceNewPwd('');
+                  setForceConfirmPwd('');
+                  await refreshProfile();
+                } catch (err: any) {
+                  setForcePwdError(err.message || 'Failed to change password.');
+                } finally {
+                  setForcePwdSaving(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Temporary Password</label>
+                <input
+                  type="password"
+                  required
+                  value={forceCurrentPwd}
+                  onChange={(e) => setForceCurrentPwd(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">New Password</label>
+                <input
+                  type="password"
+                  required
+                  value={forceNewPwd}
+                  onChange={(e) => setForceNewPwd(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Confirm New Password</label>
+                <input
+                  type="password"
+                  required
+                  value={forceConfirmPwd}
+                  onChange={(e) => setForceConfirmPwd(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                />
+              </div>
+              <div className="pt-2 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="px-3 py-2 rounded-lg bg-slate-800 text-xs text-slate-300 hover:bg-slate-700 transition"
+                >
+                  Sign Out
+                </button>
+                <button
+                  type="submit"
+                  disabled={forcePwdSaving}
+                  className="px-4 py-2 rounded-lg gradient-brand text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {forcePwdSaving ? 'Updating...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

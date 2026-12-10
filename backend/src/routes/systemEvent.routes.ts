@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { SystemEvent, SystemEventType } from '../models/SystemEvent.js';
 import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
+import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
@@ -82,6 +83,18 @@ systemEventRouter.post('/', async (req: Request, res: Response): Promise<void> =
         errorCode: 'UNAUTHORIZED',
       });
       return;
+    }
+
+    if (userId) {
+      const userCheck = await checkUserSessionValidity(userId.toString());
+      if (!userCheck.valid && userCheck.errorCode === 'ACCOUNT_INACTIVE') {
+        res.status(403).json({
+          success: false,
+          message: userCheck.reason || 'Account is inactive or suspended.',
+          errorCode: 'ACCOUNT_INACTIVE',
+        });
+        return;
+      }
     }
 
     const parsed = ingestEventsSchema.safeParse(req.body);
@@ -218,11 +231,7 @@ systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, r
 
     if (search && search.trim()) {
       const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
-      const matchingUsers = await User.find(
-        { organisationId: orgId, $or: [{ name: safeRegex }, { email: safeRegex }] },
-        { _id: 1 }
-      ).lean();
-      const matchedUserIds = matchingUsers.map((u) => u._id);
+      const { memberIds: matchedUserIds } = await getOrganisationMemberMap(orgId!, { search: search.trim() });
       const orClauses: Record<string, unknown>[] = [
         { eventType: safeRegex },
         { details: safeRegex },
@@ -291,11 +300,7 @@ systemEventRouter.get('/stats', authenticateUser, tenantGuard, async (req: Reque
     }
     if (search && String(search).trim()) {
       const safeRegex = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
-      const matchingUsers = await User.find(
-        { organisationId: orgId, $or: [{ name: safeRegex }, { email: safeRegex }] },
-        { _id: 1 }
-      ).lean();
-      const matchedUserIds = matchingUsers.map((u) => u._id);
+      const { memberIds: matchedUserIds } = await getOrganisationMemberMap(orgId!, { search: String(search).trim() });
       const orClauses: Record<string, unknown>[] = [
         { eventType: safeRegex },
         { details: safeRegex },

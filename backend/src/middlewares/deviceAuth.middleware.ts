@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { Computer } from '../models/Computer.js';
 import { Organisation } from '../models/Organisation.js';
+import { checkUserSessionValidity } from '../utils/orgMembers.js';
 import { logger } from '../utils/logger.js';
 
 export async function authenticateDevice(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -56,6 +57,18 @@ export async function authenticateDevice(req: Request, res: Response, next: Next
         errorCode: 'ORGANISATION_SUSPENDED',
       });
       return;
+    }
+
+    if (computer.assignedUserId) {
+      const userCheck = await checkUserSessionValidity(computer.assignedUserId.toString());
+      if (!userCheck.valid && userCheck.errorCode === 'ACCOUNT_INACTIVE') {
+        res.status(403).json({
+          success: false,
+          message: userCheck.reason || 'Assigned user account is inactive or suspended.',
+          errorCode: 'ACCOUNT_INACTIVE',
+        });
+        return;
+      }
     }
 
     req.device = computer;

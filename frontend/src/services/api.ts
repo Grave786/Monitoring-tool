@@ -30,15 +30,19 @@ export interface HealthResponse {
 export interface User {
   id?: string;
   _id?: string;
+  emp_id?: string;
   name: string;
   email: string;
   role: 'super_admin' | 'admin' | 'manager' | 'hr' | 'bda' | 'employee' | (string & {});
   department?: string;
   designation?: string;
-  status: 'active' | 'inactive' | 'suspended';
+  status: 'active' | 'inactive' | 'suspended' | 'pending' | 'approved' | string;
+  isActive?: boolean;
+  source?: 'modern' | 'legacy';
   mustChangePassword?: boolean;
   permissions?: string[];
   createdAt?: string;
+  lastLoginAt?: string;
 }
 
 export interface CustomRole {
@@ -355,11 +359,29 @@ export async function fetchTenantStats() {
 }
 
 
-export async function fetchUsersList(filters?: { role?: string; department?: string; search?: string }) {
+export interface UsersDirectoryMeta {
+  count: number;
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export async function fetchUsersDirectory(filters?: {
+  role?: string;
+  department?: string;
+  status?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<{ items: User[]; meta: UsersDirectoryMeta }> {
   const params = new URLSearchParams();
   if (filters?.role) params.set('role', filters.role);
   if (filters?.department) params.set('department', filters.department);
+  if (filters?.status) params.set('status', filters.status);
   if (filters?.search) params.set('search', filters.search);
+  if (filters?.page !== undefined) params.set('page', String(filters.page));
+  if (filters?.limit !== undefined) params.set('limit', String(filters.limit));
 
   const response = await fetch(apiUrl(`/api/v1/users?${params.toString()}`), {
     headers: getAuthHeaders(),
@@ -368,17 +390,37 @@ export async function fetchUsersList(filters?: { role?: string; department?: str
   if (!response.ok || !data.success) {
     throw new Error(data.message || 'Failed to fetch users');
   }
-  return data.data;
+  return {
+    items: data.data || [],
+    meta: data.meta || {
+      count: (data.data || []).length,
+      total: (data.data || []).length,
+      page: filters?.page || 1,
+      limit: filters?.limit || 20,
+      totalPages: 1,
+    },
+  };
+}
+
+export async function fetchUsersList(filters?: {
+  role?: string;
+  department?: string;
+  status?: string;
+  search?: string;
+}) {
+  const { items } = await fetchUsersDirectory(filters);
+  return items;
 }
 
 
 export async function createTenantUser(payload: {
   name: string;
   email: string;
-  password: string;
+  password?: string;
   role: string;
   department?: string;
   designation?: string;
+  mustChangePassword?: boolean;
 }) {
   const response = await fetch(apiUrl('/api/v1/users'), {
     method: 'POST',
@@ -400,7 +442,8 @@ export async function updateTenantUser(
     role?: string;
     department?: string;
     designation?: string;
-    status?: string;
+    status?: 'active' | 'inactive' | 'suspended';
+    password?: string;
   }
 ) {
   const response = await fetch(apiUrl(`/api/v1/users/${userId}`), {
@@ -411,6 +454,23 @@ export async function updateTenantUser(
   const data = await response.json();
   if (!response.ok || !data.success) {
     throw new Error(data.message || 'Failed to update user');
+  }
+  return data.data;
+}
+
+
+export async function resetTenantUserPassword(
+  userId: string,
+  temporaryPassword?: string
+): Promise<{ userId: string; temporaryPassword: string; mustChangePassword: boolean }> {
+  const response = await fetch(apiUrl(`/api/v1/users/${userId}/reset-password`), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(temporaryPassword ? { temporaryPassword } : {}),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to reset user password');
   }
   return data.data;
 }

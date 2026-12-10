@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { User } from '../models/User.js';
+import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { Attendance } from '../models/Attendance.js';
 import { AppActivity } from '../models/AppActivity.js';
 import { BrowserActivity } from '../models/BrowserActivity.js';
@@ -64,23 +65,15 @@ reportRouter.get('/summary', async (req: Request, res: Response): Promise<void> 
     const startDate = range.from;
     const endDate = range.to;
 
-    // 1. Resolve relevant user IDs within organization
-    const userQuery: any = { organisationId: orgId };
-    if (departmentFilter && departmentFilter !== 'all') {
-      userQuery.department = departmentFilter;
-    }
-    if (userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)) {
-      userQuery._id = new mongoose.Types.ObjectId(userIdFilter);
-    }
-    if (search && search.trim()) {
-      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
-      userQuery.$or = [
-        { name: safeRegex },
-        { email: safeRegex },
-        { designation: safeRegex },
-      ];
-    }
-    const matchingUsers = await User.find(userQuery, { _id: 1, name: 1, department: 1 }).lean();
+    // 1. Resolve relevant user IDs within organization (modern + legacy)
+    const allMembers = await getOrganisationMembers(orgId!, {
+      department: departmentFilter && departmentFilter !== 'all' ? departmentFilter : undefined,
+      search: search && search.trim() ? search.trim() : undefined,
+    });
+    const matchingUsers =
+      userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)
+        ? allMembers.filter((m) => m.id === userIdFilter)
+        : allMembers;
     const targetUserIds = matchingUsers.map((u) => u._id);
 
     // If no users match, return empty metrics
@@ -353,33 +346,19 @@ reportRouter.get('/employees', async (req: Request, res: Response): Promise<void
     const startDate = range.from;
     const endDate = range.to;
 
-    // 1. Build User Filter
-    const userFilter: any = { organisationId: orgId };
-    if (userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)) {
-      userFilter._id = new mongoose.Types.ObjectId(userIdFilter);
-    }
-    if (departmentFilter && departmentFilter !== 'all') {
-      userFilter.department = departmentFilter;
-    }
-    if (roleFilter && roleFilter !== 'all') {
-      userFilter.role = roleFilter;
-    }
-    if (search && search.trim()) {
-      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
-      userFilter.$or = [
-        { name: safeRegex },
-        { email: safeRegex },
-        { designation: safeRegex },
-      ];
-    }
+    // 1. Build User Filter (modern + legacy)
+    const allMembers = await getOrganisationMembers(orgId!, {
+      department: departmentFilter && departmentFilter !== 'all' ? departmentFilter : undefined,
+      role: roleFilter && roleFilter !== 'all' ? roleFilter : undefined,
+      search: search && search.trim() ? search.trim() : undefined,
+    });
+    const filteredMembers =
+      userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)
+        ? allMembers.filter((m) => m.id === userIdFilter)
+        : allMembers;
 
-    const totalUsers = await User.countDocuments(userFilter);
-    const users = await User.find(userFilter)
-      .sort({ name: 1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
-
+    const totalUsers = filteredMembers.length;
+    const users = filteredMembers.slice((page - 1) * limit, page * limit);
     const userIds = users.map((u) => u._id);
 
     // 2. Aggregate Attendance for these users in period
@@ -517,25 +496,17 @@ reportRouter.get('/export/csv', async (req: Request, res: Response): Promise<voi
     const startDate = range.from;
     const endDate = range.to;
 
-    // Resolve matching users
-    const userQuery: any = { organisationId: orgId };
-    if (userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)) {
-      userQuery._id = new mongoose.Types.ObjectId(userIdFilter);
-    }
-    if (departmentFilter && departmentFilter !== 'all') {
-      userQuery.department = departmentFilter;
-    }
-    if (search && search.trim()) {
-      const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
-      userQuery.$or = [
-        { name: safeRegex },
-        { email: safeRegex },
-        { designation: safeRegex },
-      ];
-    }
-    const matchingUsers = await User.find(userQuery).lean();
+    // Resolve matching users (modern + legacy)
+    const allMembers = await getOrganisationMembers(orgId!, {
+      department: departmentFilter && departmentFilter !== 'all' ? departmentFilter : undefined,
+      search: search && search.trim() ? search.trim() : undefined,
+    });
+    const matchingUsers =
+      userIdFilter && mongoose.Types.ObjectId.isValid(userIdFilter)
+        ? allMembers.filter((m) => m.id === userIdFilter)
+        : allMembers;
     const userMap = new Map<string, any>();
-    matchingUsers.forEach((u) => userMap.set(u._id.toString(), u));
+    matchingUsers.forEach((u) => userMap.set(u.id, u));
     const targetUserIds = matchingUsers.map((u) => u._id);
 
     let csvContent = '\uFEFF'; // UTF-8 BOM for Microsoft Excel compatibility

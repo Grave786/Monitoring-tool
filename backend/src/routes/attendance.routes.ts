@@ -5,6 +5,7 @@ import { Attendance } from '../models/Attendance.js';
 import { Computer } from '../models/Computer.js';
 import { Organisation } from '../models/Organisation.js';
 import { User } from '../models/User.js';
+import { getOrganisationMembers, checkUserSessionValidity } from '../utils/orgMembers.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
@@ -95,6 +96,18 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
         errorCode: 'UNAUTHORIZED',
       });
       return;
+    }
+
+    if (targetUserId) {
+      const userCheck = await checkUserSessionValidity(targetUserId);
+      if (!userCheck.valid && userCheck.errorCode === 'ACCOUNT_INACTIVE') {
+        res.status(403).json({
+          success: false,
+          message: userCheck.reason || 'Account is inactive or suspended.',
+          errorCode: 'ACCOUNT_INACTIVE',
+        });
+        return;
+      }
     }
 
     const parsed = syncAttendanceSchema.safeParse(req.body);
@@ -432,27 +445,23 @@ attendanceRouter.get(
       const toUtc = new Date(`${monthEnd}T23:59:59.999+05:30`);
 
       const userIdParam = parsed.data.userId?.trim();
-      const userFilter: Record<string, unknown> = { organisationId: orgId };
-      if (userIdParam) {
-        if (!mongoose.Types.ObjectId.isValid(userIdParam)) {
-          res.status(400).json({
-            success: false,
-            message: 'Invalid userId parameter.',
-            errorCode: 'INVALID_USER_ID',
-          });
-          return;
-        }
-        userFilter._id = new mongoose.Types.ObjectId(userIdParam);
+      if (userIdParam && !mongoose.Types.ObjectId.isValid(userIdParam)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid userId parameter.',
+          errorCode: 'INVALID_USER_ID',
+        });
+        return;
       }
 
-      const [org, rawUsers] = await Promise.all([
+      const [org, allMembers] = await Promise.all([
         Organisation.findById(orgId).select('name settings').lean(),
-        User.find(userFilter)
-          .select('name email role department designation status createdAt')
-          .sort({ name: 1 })
-          .limit(501)
-          .lean(),
+        getOrganisationMembers(orgId!),
       ]);
+
+      const rawUsers = userIdParam
+        ? allMembers.filter((m) => m.id === userIdParam)
+        : allMembers;
 
       if (userIdParam && rawUsers.length === 0) {
         res.status(404).json({
@@ -1150,6 +1159,13 @@ async function resolveAttendanceActor(req: Request) {
       orgId = payload.organisationId ?? undefined;
       targetUserId = payload.userId;
     } catch {}
+  }
+
+  if (targetUserId) {
+    const userCheck = await checkUserSessionValidity(targetUserId);
+    if (!userCheck.valid && userCheck.errorCode === 'ACCOUNT_INACTIVE') {
+      return { orgId: undefined, computerId: undefined, targetUserId: undefined, inactiveBlocked: true };
+    }
   }
 
   return { orgId, computerId, targetUserId };

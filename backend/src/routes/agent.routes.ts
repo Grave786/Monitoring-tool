@@ -11,6 +11,7 @@ import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { isPlatformRole } from '../config/roles.js';
+import { normalizeMemberStatus } from '../utils/orgMembers.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
@@ -110,6 +111,15 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
           });
           return;
         }
+        const userNorm = normalizeMemberStatus(user.status, user.isActive);
+        if (!userNorm.isActive && user.organisationId) {
+          res.status(403).json({
+            success: false,
+            message: 'Your account is suspended or inactive. Please contact your administrator.',
+            errorCode: 'ACCOUNT_INACTIVE',
+          });
+          return;
+        }
         assignedUserId = user._id;
         assignedUserName = user.name;
         assignedUserEmailResolved = user.email;
@@ -137,8 +147,16 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
             }).lean()
           : null;
         if (employee) {
-          const empStatus = String(employee.status || '').trim().toLowerCase();
-          if (empStatus === 'active' || empStatus === 'approved') {
+          const empNorm = normalizeMemberStatus(employee.status);
+          if (!empNorm.isActive) {
+            res.status(403).json({
+              success: false,
+              message: 'Your account is suspended or inactive. Please contact your administrator.',
+              errorCode: 'ACCOUNT_INACTIVE',
+            });
+            return;
+          }
+          {
             assignedUserId = employee._id;
             assignedUserName =
               employee.name ||

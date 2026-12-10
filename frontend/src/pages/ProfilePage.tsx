@@ -40,14 +40,18 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onTabChange,
 }) => {
   const { user, organisation, refreshProfile } = useAuth();
-  const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
+  const canChangePassword = user?.role === 'super_admin' || user?.role === 'admin';
+  const [activeTab, setActiveTab] = useState<ProfileTab>(
+    initialTab === 'password' && canChangePassword ? 'password' : 'profile'
+  );
 
   // Sync tab when opened from header dropdown
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    setActiveTab(initialTab === 'password' && canChangePassword ? 'password' : 'profile');
+  }, [initialTab, canChangePassword]);
 
   const switchTab = (tab: ProfileTab) => {
+    if (tab === 'password' && !canChangePassword) return;
     setActiveTab(tab);
     onTabChange?.(tab);
   };
@@ -189,18 +193,20 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <UserIcon className="w-3.5 h-3.5" />
             Profile
           </button>
-          <button
-            type="button"
-            onClick={() => switchTab('password')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-              activeTab === 'password'
-                ? 'bg-brand-500/20 text-brand-300 border border-brand-500/30'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            Change Password
-          </button>
+          {canChangePassword && (
+            <button
+              type="button"
+              onClick={() => switchTab('password')}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                activeTab === 'password'
+                  ? 'bg-brand-500/20 text-brand-300 border border-brand-500/30'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Change Password
+            </button>
+          )}
         </div>
       </div>
 

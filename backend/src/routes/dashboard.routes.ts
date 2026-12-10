@@ -8,6 +8,7 @@ import { Computer } from '../models/Computer.js';
 import { Screenshot } from '../models/Screenshot.js';
 import { SystemEvent } from '../models/SystemEvent.js';
 import { User } from '../models/User.js';
+import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { getIstDateString, parseIstDateRange } from '../utils/istTime.js';
@@ -91,7 +92,9 @@ dashboardRouter.get('/summary', async (req: Request, res: Response): Promise<voi
       recentEvents,
       rawScreenshots,
     ] = await Promise.all([
-      isOrgWide ? User.countDocuments({ organisationId: orgId, status: 'active' }) : Promise.resolve(1),
+      isOrgWide
+        ? getOrganisationMembers(orgId!, { status: 'active' }).then((m) => m.length)
+        : Promise.resolve(1),
 
       Attendance.find({
         organisationId: orgId,

@@ -7,6 +7,7 @@ import fs from 'fs';
 import { Screenshot } from '../models/Screenshot.js';
 import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
+import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requirePermission } from '../middlewares/rbac.middleware.js';
@@ -90,6 +91,18 @@ screenshotRouter.post('/upload', async (req: Request, res: Response): Promise<vo
         errorCode: 'UNAUTHORIZED',
       });
       return;
+    }
+
+    if (targetUserId) {
+      const userCheck = await checkUserSessionValidity(targetUserId);
+      if (!userCheck.valid && userCheck.errorCode === 'ACCOUNT_INACTIVE') {
+        res.status(403).json({
+          success: false,
+          message: userCheck.reason || 'Account is inactive or suspended.',
+          errorCode: 'ACCOUNT_INACTIVE',
+        });
+        return;
+      }
     }
 
     // Policy Gate (REQ-010 & REQ-019): Level 1 policy strictly forbids screenshots
@@ -262,11 +275,7 @@ screenshotRouter.get(
       }
       if (search && search.trim()) {
         const safeRegex = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
-        const matchingUsers = await User.find(
-          { organisationId: new mongoose.Types.ObjectId(orgId), $or: [{ name: safeRegex }, { email: safeRegex }] },
-          { _id: 1 }
-        ).lean();
-        const matchedUserIds = matchingUsers.map((u) => u._id);
+        const { memberIds: matchedUserIds } = await getOrganisationMemberMap(orgId!, { search: String(search).trim() });
         const orClauses: Record<string, unknown>[] = [
           { activeWindow: safeRegex },
           { activeProcess: safeRegex },

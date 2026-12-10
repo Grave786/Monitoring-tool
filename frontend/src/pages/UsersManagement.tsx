@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { Dropdown } from '../components/common/Dropdown';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  fetchUsersList,
+  fetchUsersDirectory,
   createTenantUser,
   updateTenantUser,
+  resetTenantUserPassword,
   fetchRoles,
   createCustomRole,
   User,
@@ -23,6 +24,12 @@ import {
   Search,
   Filter,
   CheckCircle,
+  Ban,
+  KeyRound,
+  Copy,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   X,
   AlertCircle,
 } from 'lucide-react';
@@ -34,9 +41,17 @@ export const UsersManagement: React.FC = () => {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tempPasswordModal, setTempPasswordModal] = useState<{
+    name: string;
+    email: string;
+    temporaryPassword: string;
+  } | null>(null);
+  const [copiedTemp, setCopiedTemp] = useState(false);
 
   // Create Role modal state
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
@@ -52,10 +67,19 @@ export const UsersManagement: React.FC = () => {
   const [department, setDepartment] = useState('');
   const [designation, setDesignation] = useState('');
 
-  const { data: users = [], isLoading } = useQuery({
-    queryKey: ['users', roleFilter, search],
-    queryFn: () => fetchUsersList({ role: roleFilter || undefined, search: search || undefined }),
+  const { data: usersResponse, isLoading } = useQuery({
+    queryKey: ['users', roleFilter, statusFilter, search, page],
+    queryFn: () =>
+      fetchUsersDirectory({
+        role: roleFilter || undefined,
+        status: statusFilter || undefined,
+        search: search || undefined,
+        page,
+        limit: 20,
+      }),
   });
+  const users = usersResponse?.items || [];
+  const meta = usersResponse?.meta || { count: 0, total: 0, page: 1, limit: 20, totalPages: 1 };
 
   const { data: customRoles = [] } = useQuery<CustomRole[]>({
     queryKey: ['roles'],
@@ -92,10 +116,18 @@ export const UsersManagement: React.FC = () => {
 
   const createMutation = useMutation({
     mutationFn: createTenantUser,
-    onSuccess: () => {
+    onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
       setIsModalOpen(false);
       resetUserForm();
+      if (created?.temporaryPassword) {
+        setCopiedTemp(false);
+        setTempPasswordModal({
+          name: created.name,
+          email: created.email,
+          temporaryPassword: created.temporaryPassword,
+        });
+      }
     },
     onError: (err: any) => {
       setError(err.message || 'Failed to create user');
@@ -112,6 +144,34 @@ export const UsersManagement: React.FC = () => {
     },
     onError: (err: any) => {
       setError(err.message || 'Failed to update user');
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({ userId, status }: { userId: string; status: 'active' | 'inactive' }) =>
+      updateTenantUser(userId, { status }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+    },
+    onError: (err: any) => {
+      window.alert(err.message || 'Failed to update user status');
+    },
+  });
+
+  const resetPasswordMutation = useMutation({
+    mutationFn: ({ userId }: { userId: string; name: string; email: string }) =>
+      resetTenantUserPassword(userId),
+    onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      setCopiedTemp(false);
+      setTempPasswordModal({
+        name: variables.name,
+        email: variables.email,
+        temporaryPassword: data.temporaryPassword,
+      });
+    },
+    onError: (err: any) => {
+      window.alert(err.message || 'Failed to reset password');
     },
   });
 
@@ -151,7 +211,7 @@ export const UsersManagement: React.FC = () => {
       createMutation.mutate({
         name,
         email,
-        password,
+        ...(password.trim() ? { password: password.trim() } : {}),
         role,
         department: department || undefined,
         designation: designation || undefined,
@@ -248,20 +308,26 @@ export const UsersManagement: React.FC = () => {
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Search by name or email..."
+            placeholder="Search by name, email, or employee ID..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             className="w-full pl-9 pr-3 py-1.5 bg-slate-950/80 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-500 transition"
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto"> 
+        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap"> 
           <Dropdown
             size="sm"
             ariaLabel="Filter by role"
             leftIcon={<Filter className="w-3.5 h-3.5 text-slate-400" />}
             value={roleFilter}
-            onChange={setRoleFilter}
+            onChange={(val) => {
+              setRoleFilter(val);
+              setPage(1);
+            }}
             minMenuWidth={170}
             options={[
               { value: '', label: 'All Roles' },
@@ -271,6 +337,23 @@ export const UsersManagement: React.FC = () => {
               { value: 'bda', label: 'BDA' },
               { value: 'employee', label: 'Employee' },
               ...customRoles.map((cr) => ({ value: cr.name, label: cr.name })),
+            ]}
+          />
+          <Dropdown
+            size="sm"
+            ariaLabel="Filter by status"
+            leftIcon={<Filter className="w-3.5 h-3.5 text-slate-400" />}
+            value={statusFilter}
+            onChange={(val) => {
+              setStatusFilter(val);
+              setPage(1);
+            }}
+            minMenuWidth={150}
+            options={[
+              { value: '', label: 'All Statuses' },
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+              { value: 'suspended', label: 'Suspended' },
             ]}
           />
         </div>
@@ -283,6 +366,7 @@ export const UsersManagement: React.FC = () => {
             <thead className="bg-slate-950/70 border-b border-slate-800/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               <tr>
                 <th className="px-6 py-3.5">Employee</th>
+                <th className="px-6 py-3.5">Employee ID</th>
                 <th className="px-6 py-3.5">Role</th>
                 <th className="px-6 py-3.5">Department</th>
                 <th className="px-6 py-3.5">Assigned Policy</th>
@@ -295,29 +379,43 @@ export const UsersManagement: React.FC = () => {
             <tbody className="divide-y divide-slate-800/50">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
                     Loading tenant directory...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
                     No users matching criteria.
                   </td>
                 </tr>
               ) : (
-                users.map((u: User) => (
-                  <tr key={u._id || u.id} className="hover:bg-slate-800/30 transition">
+                users.map((u: User) => {
+                  const targetId = u._id || u.id || '';
+                  const isSelf = targetId === (currentUser?.id || currentUser?._id);
+                  const isActiveMember = u.isActive ?? (String(u.status || '').toLowerCase() === 'active');
+                  return (
+                  <tr key={targetId} className="hover:bg-slate-800/30 transition">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-brand-300">
                           {u.name.substring(0, 2).toUpperCase()}
                         </div>
                         <div>
-                          <p className="font-semibold text-slate-100">{u.name}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="font-semibold text-slate-100">{u.name}</p>
+                            {u.source === 'legacy' && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                                Legacy
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-slate-400">{u.email}</p>
                         </div>
                       </div>
+                    </td>
+                    <td className="px-6 py-4 font-mono text-[11px] text-slate-300">
+                      {u.emp_id || '—'}
                     </td>
                     <td className="px-6 py-4">
                       <span className="capitalize font-medium text-slate-300">{u.role}</span>
@@ -329,27 +427,100 @@ export const UsersManagement: React.FC = () => {
                       {getPolicyBadge(u.role)}
                     </td>
                     <td className="px-6 py-4">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        <CheckCircle className="w-2.5 h-2.5" />
-                        Active
-                      </span>
+                      {isActiveMember ? (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                          <CheckCircle className="w-2.5 h-2.5" />
+                          Active
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium bg-red-500/10 text-red-400 border border-red-500/20 capitalize">
+                          <Ban className="w-2.5 h-2.5" />
+                          {u.status || 'Inactive'}
+                        </span>
+                      )}
                     </td>
                     {['admin', 'hr'].includes(currentUser?.role || '') && (
                       <td className="px-6 py-4 text-right">
-                        <button
-                          onClick={() => openEditUserModal(u)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 text-[11px] font-medium transition"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          Edit
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => openEditUserModal(u)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 text-[11px] font-medium transition"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Edit
+                          </button>
+                          {currentUser?.role === 'admin' && (
+                            <button
+                              onClick={() =>
+                                resetPasswordMutation.mutate({
+                                  userId: targetId,
+                                  name: u.name,
+                                  email: u.email,
+                                })
+                              }
+                              disabled={resetPasswordMutation.isPending}
+                              title="Generate temporary password"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-amber-300 hover:text-amber-200 hover:bg-slate-700 text-[11px] font-medium transition disabled:opacity-50"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Reset
+                            </button>
+                          )}
+                          {!isSelf && (
+                            <button
+                              onClick={() =>
+                                statusMutation.mutate({
+                                  userId: targetId,
+                                  status: isActiveMember ? 'inactive' : 'active',
+                                })
+                              }
+                              disabled={statusMutation.isPending}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition disabled:opacity-50 ${
+                                isActiveMember
+                                  ? 'bg-red-500/10 text-red-300 hover:bg-red-500/20 border border-red-500/20'
+                                  : 'bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/20'
+                              }`}
+                            >
+                              {isActiveMember ? 'Deactivate' : 'Activate'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Pagination */}
+        <div className="px-6 py-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 bg-slate-950/40">
+          <span>
+            Showing {users.length} of {meta.total} member{meta.total === 1 ? '' : 's'}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={meta.page <= 1}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              Prev
+            </button>
+            <span className="text-slate-300 font-medium">
+              Page {meta.page} of {meta.totalPages}
+            </span>
+            <button
+              onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
+              disabled={meta.page >= meta.totalPages}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
+            >
+              Next
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -412,11 +583,12 @@ export const UsersManagement: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">Initial Password</label>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Temporary Password <span className="text-slate-500">(leave blank to auto-generate)</span>
+                    </label>
                     <input
                       type="password"
-                      required
-                      placeholder="••••••••••••"
+                      placeholder="Leave blank to generate one-time password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-brand-500"
@@ -497,6 +669,52 @@ export const UsersManagement: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ONE-TIME TEMPORARY PASSWORD MODAL */}
+      {tempPasswordModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 relative">
+            <button
+              onClick={() => setTempPasswordModal(null)}
+              className="absolute right-4 top-4 text-slate-400 hover:text-white transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <h3 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-amber-400" />
+              Temporary Password Generated
+            </h3>
+            <p className="text-xs text-slate-400 mb-4">
+              Share this one-time password with <span className="text-slate-200 font-medium">{tempPasswordModal.name}</span> ({tempPasswordModal.email}). They will be required to change it on next login, and it will not be shown again.
+            </p>
+            <div className="flex items-center justify-between gap-2 p-3 rounded-lg bg-slate-950 border border-slate-800 mb-4">
+              <code className="text-sm font-mono text-amber-300 select-all break-all">
+                {tempPasswordModal.temporaryPassword}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(tempPasswordModal.temporaryPassword);
+                  setCopiedTemp(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-800 text-xs text-slate-200 hover:bg-slate-700 shrink-0"
+              >
+                {copiedTemp ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedTemp ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setTempPasswordModal(null)}
+                className="px-4 py-2 rounded-lg gradient-brand text-xs font-semibold text-white"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

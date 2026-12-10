@@ -11,7 +11,7 @@ import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
 import { authRateLimiter, createRateLimiter } from '../middlewares/rateLimiter.js';
 import { env } from '../config/env.js';
-import { isPlatformRole } from '../config/roles.js';
+import { PLATFORM_ROLE, isPlatformRole } from '../config/roles.js';
 import {
   Permission,
   resolveEffectivePermissions,
@@ -19,6 +19,7 @@ import {
 } from '../config/permissions.js';
 import { logAuditEvent, extractClientIp } from '../utils/auditLogger.js';
 import { escapeRegex } from '../utils/istTime.js';
+import { checkUserSessionValidity } from '../utils/orgMembers.js';
 import { logger } from '../utils/logger.js';
 
 export const authRouter = Router();
@@ -247,6 +248,8 @@ async function authenticateLegacyEmployee(
     req,
   });
 
+  const overlapUser = await User.findById(employee._id).select('mustChangePassword').lean();
+
   res.json({
     success: true,
     message: 'Login successful.',
@@ -260,6 +263,7 @@ async function authenticateLegacyEmployee(
         last_name: employee.last_name,
         email: employee.email,
         role: resolvedRoleName,
+        mustChangePassword: Boolean(overlapUser?.mustChangePassword),
         permissions: finalPermissions,
       },
       organisation: normalizeOrganisationDoc(empOrg),
@@ -733,6 +737,7 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
             email: employee.email,
             role: resolvedRoleName,
             status: employee.status,
+            mustChangePassword: Boolean(user?.mustChangePassword),
             permissions: finalPermissions,
             createdAt: employee.created_at,
           },
@@ -911,14 +916,26 @@ authRouter.patch('/me', authenticateUser, tenantGuard, async (req: Request, res:
   }
 });
 
-// POST /change-password - Authenticated user changes their own password
+// POST /change-password - Super Admin or Organisation Admin changes their own password
 authRouter.post(
   '/change-password',
   authRateLimiter,
   authenticateUser,
-  tenantGuard,
   async (req: Request, res: Response): Promise<void> => {
     try {
+      const callerRole = (req.user?.role || '').trim();
+      const isSuperAdmin = isPlatformRole(callerRole);
+      const isOrgAdmin = callerRole.toLowerCase() === 'admin';
+
+      if (!isSuperAdmin && !isOrgAdmin) {
+        res.status(403).json({
+          success: false,
+          message: 'Forbidden. Only administrators can change their own password.',
+          errorCode: 'INSUFFICIENT_PERMISSIONS',
+        });
+        return;
+      }
+
       const parsed = changePasswordSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
@@ -940,15 +957,115 @@ authRouter.post(
         return;
       }
 
+      if (isSuperAdmin) {
+        const superUser = await User.findOne({
+          _id: req.user?.userId,
+          role: PLATFORM_ROLE,
+        });
+        if (!superUser) {
+          res.status(404).json({
+            success: false,
+            message: 'User not found.',
+            errorCode: 'USER_NOT_FOUND',
+          });
+          return;
+        }
+
+        const isCurrentValid = await superUser.comparePassword(currentPassword);
+        if (!isCurrentValid) {
+          res.status(400).json({
+            success: false,
+            message: 'Current password is incorrect.',
+            errorCode: 'INVALID_CURRENT_PASSWORD',
+          });
+          return;
+        }
+
+        superUser.passwordHash = await hashPassword(newPassword);
+        superUser.passwordChangedAt = new Date();
+        superUser.mustChangePassword = false;
+        await superUser.save();
+
+        logAuditEvent({
+          userId: superUser._id,
+          actorName: superUser.name,
+          actorEmail: superUser.email,
+          action: 'AUTH_PASSWORD_CHANGED',
+          category: 'platform',
+          severity: 'info',
+          resourceType: 'User',
+          resourceId: superUser._id.toString(),
+          description: `Platform super_admin ${superUser.email} changed their password`,
+          req,
+        });
+
+        res.json({
+          success: true,
+          message: 'Password changed successfully.',
+        });
+        return;
+      }
+
+      if (!req.organisationId) {
+        res.status(403).json({
+          success: false,
+          message: 'Tenant access boundary violation. Missing organisation context.',
+          errorCode: 'TENANT_CONTEXT_MISSING',
+        });
+        return;
+      }
+
       const user = await User.findOne({
         _id: req.user?.userId,
         organisationId: req.organisationId,
       });
       if (!user) {
-        res.status(404).json({
-          success: false,
-          message: 'User not found.',
-          errorCode: 'USER_NOT_FOUND',
+        const employee = await Employee.findById(req.user?.userId);
+        if (!employee) {
+          res.status(404).json({
+            success: false,
+            message: 'User not found.',
+            errorCode: 'USER_NOT_FOUND',
+          });
+          return;
+        }
+        const isCurrentValid = await employee.comparePassword(currentPassword);
+        if (!isCurrentValid) {
+          res.status(400).json({
+            success: false,
+            message: 'Current password is incorrect.',
+            errorCode: 'INVALID_CURRENT_PASSWORD',
+          });
+          return;
+        }
+        const newHash = await hashPassword(newPassword);
+        const now = new Date();
+        await Employee.updateOne(
+          { _id: employee._id },
+          { $set: { password: newHash, passwordChangedAt: now } }
+        );
+        await User.updateOne(
+          { _id: employee._id },
+          { $set: { passwordHash: newHash, passwordChangedAt: now, mustChangePassword: false } }
+        );
+
+        logAuditEvent({
+          organisationId: req.organisationId,
+          userId: employee._id as any,
+          actorName: employee.name || employee.email,
+          actorEmail: employee.email,
+          action: 'AUTH_PASSWORD_CHANGED',
+          category: 'authentication',
+          severity: 'info',
+          resourceType: 'Employee',
+          resourceId: employee._id.toString(),
+          description: `User ${employee.email} changed their password`,
+          req,
+        });
+
+        res.json({
+          success: true,
+          message: 'Password changed successfully.',
         });
         return;
       }
@@ -1011,6 +1128,15 @@ authRouter.post('/refresh', async (req: Request, res: Response): Promise<void> =
     }
 
     const payload = verifyRefreshToken(refreshToken);
+    const sessionCheck = await checkUserSessionValidity(payload.userId, (payload as any).iat);
+    if (!sessionCheck.valid) {
+      res.status(401).json({
+        success: false,
+        message: sessionCheck.reason || 'Invalid session or deactivated user.',
+        errorCode: 'USER_INVALID',
+      });
+      return;
+    }
     const user = await User.findById(payload.userId);
     if (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId))) {
       if (user) {

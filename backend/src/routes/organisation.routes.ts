@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
+import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { Computer } from '../models/Computer.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
@@ -184,9 +185,8 @@ organisationRouter.get('/stats', async (req: Request, res: Response): Promise<vo
   try {
     const orgId = req.organisationId;
 
-    const [totalUsers, activeUsers, totalComputers, activeComputers] = await Promise.all([
-      User.countDocuments({ organisationId: orgId }),
-      User.countDocuments({ organisationId: orgId, status: 'active' }),
+    const [allMembers, totalComputers, activeComputers] = await Promise.all([
+      getOrganisationMembers(orgId!),
       Computer.countDocuments({ organisationId: orgId }),
       Computer.countDocuments({
         organisationId: orgId,
@@ -194,6 +194,8 @@ organisationRouter.get('/stats', async (req: Request, res: Response): Promise<vo
         lastHeartbeatAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) }, // heartbeats in past 5 min
       }),
     ]);
+    const totalUsers = allMembers.length;
+    const activeUsers = allMembers.filter((m) => m.isActive).length;
 
     res.json({
       success: true,

@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { BrowserActivity, BrowserCategory, SupportedBrowser } from '../models/BrowserActivity.js';
 import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
+import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
@@ -98,6 +99,18 @@ browserActivityRouter.post('/sync', async (req: Request, res: Response): Promise
         errorCode: 'UNAUTHORIZED',
       });
       return;
+    }
+
+    if (targetUserId) {
+      const userCheck = await checkUserSessionValidity(targetUserId);
+      if (!userCheck.valid && userCheck.errorCode === 'ACCOUNT_INACTIVE') {
+        res.status(403).json({
+          success: false,
+          message: userCheck.reason || 'Account is inactive or suspended.',
+          errorCode: 'ACCOUNT_INACTIVE',
+        });
+        return;
+      }
     }
 
     const parseResult = syncBrowserSchema.safeParse(req.body);
@@ -243,11 +256,7 @@ browserActivityRouter.get(
       }
       if (search && search.trim()) {
         const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
-        const matchingUsers = await User.find(
-          { organisationId: new mongoose.Types.ObjectId(orgId), $or: [{ name: safeRegex }, { email: safeRegex }] },
-          { _id: 1 }
-        ).lean();
-        const matchedUserIds = matchingUsers.map((u) => u._id);
+        const { memberIds: matchedUserIds } = await getOrganisationMemberMap(orgId!, { search: search.trim() });
         const orClauses: Record<string, unknown>[] = [
           { domain: safeRegex },
           { pageTitle: safeRegex },
@@ -384,11 +393,7 @@ browserActivityRouter.get(
       }
       if (search && search.trim()) {
         const safeRegex = { $regex: escapeRegex(search.trim()), $options: 'i' };
-        const matchingUsers = await User.find(
-          { organisationId: new mongoose.Types.ObjectId(orgId), $or: [{ name: safeRegex }, { email: safeRegex }] },
-          { _id: 1 }
-        ).lean();
-        const matchedUserIds = matchingUsers.map((u) => u._id);
+        const { memberIds: matchedUserIds } = await getOrganisationMemberMap(orgId!, { search: search.trim() });
         const orClauses: Record<string, unknown>[] = [
           { domain: safeRegex },
           { pageTitle: safeRegex },
