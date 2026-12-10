@@ -10,6 +10,7 @@
     "seed": "tsx src/scripts/seed.ts",
     "create-superadmin": "tsx src/scripts/create-superadmin.ts",
     "migrate:normalize": "tsx src/scripts/normalize-imported-data.ts",
+    "import:roles": "tsx src/scripts/import-legacy-roles.ts",
     "clean": "rimraf dist"
   },
   "dependencies": {
