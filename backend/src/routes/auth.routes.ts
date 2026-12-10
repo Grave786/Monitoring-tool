@@ -18,6 +18,7 @@ import {
   sanitizeTenantPermissions,
 } from '../config/permissions.js';
 import { logAuditEvent, extractClientIp } from '../utils/auditLogger.js';
+import { escapeRegex } from '../utils/istTime.js';
 import { logger } from '../utils/logger.js';
 
 export const authRouter = Router();
@@ -207,8 +208,10 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
 
     const user = await User.findOne(query);
     if (!user) {
-      // Fallback: Authenticate against legacy employees collection
-      const empQuery: Record<string, unknown> = { email: email.toLowerCase() };
+      // Fallback: Authenticate against legacy employees collection (case-insensitive email)
+      const empQuery: Record<string, unknown> = {
+        email: { $regex: `^${escapeRegex(email.trim())}$`, $options: 'i' },
+      };
       if (targetOrgDoc) {
         empQuery.org_id = targetOrgDoc.org_id || targetOrgDoc.slug;
       }
@@ -273,7 +276,11 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       ).trim();
 
       const managerScope = empOrg.settings?.managerScope === 'all' ? 'all' : 'team';
-      const basePerms = resolveEffectivePermissions(resolvedRoleName, roleDoc?.permissions, managerScope);
+      const rolePermsInput = [
+        ...(roleDoc?.permissions || []),
+        ...((roleDoc?.CrmPermissions as string[] | undefined) || []),
+      ];
+      const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
       const extraPerms = sanitizeTenantPermissions(employee.additional_permissions);
       const blockedSet = new Set(employee.blocked_permissions || []);
       const finalPermissions = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
@@ -653,7 +660,11 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
       ).trim();
 
       const managerScope = empOrg.settings?.managerScope === 'all' ? 'all' : 'team';
-      const basePerms = resolveEffectivePermissions(resolvedRoleName, roleDoc?.permissions, managerScope);
+      const rolePermsInput = [
+        ...(roleDoc?.permissions || []),
+        ...((roleDoc?.CrmPermissions as string[] | undefined) || []),
+      ];
+      const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
       const extraPerms = sanitizeTenantPermissions(employee.additional_permissions);
       const blockedSet = new Set(employee.blocked_permissions || []);
       const finalPermissions = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(

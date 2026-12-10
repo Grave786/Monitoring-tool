@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { UserRole, isBuiltInTenantRole, isPlatformRole } from '../config/roles.js';
-import { Permission, resolveEffectivePermissions } from '../config/permissions.js';
+import { Permission, resolveEffectivePermissions, sanitizeTenantPermissions } from '../config/permissions.js';
 import { Role } from '../models/Role.js';
+import { Employee } from '../models/Employee.js';
 import { Organisation } from '../models/Organisation.js';
 import { logger } from '../utils/logger.js';
 
@@ -16,27 +17,59 @@ export async function resolveRequestPermissions(req: Request): Promise<Permissio
 
   if (isPlatformRole(role)) {
     perms = resolveEffectivePermissions(role);
-  } else if (isBuiltInTenantRole(role)) {
-    let managerScope: 'team' | 'all' = 'team';
-    if (role.trim().toLowerCase() === 'manager' && req.organisationId) {
-      const org = await Organisation.findById(req.organisationId)
-        .select('settings.managerScope')
-        .lean();
-      if (org?.settings?.managerScope === 'all') {
-        managerScope = 'all';
-      }
-    }
-    perms = resolveEffectivePermissions(role, undefined, managerScope);
   } else {
-    const customRole = req.organisationId
-      ? await Role.findOne({
-          organisationId: req.organisationId,
-          normalizedName: role.trim().toLowerCase(),
-        })
-          .select('permissions')
+    const emp = req.user.userId
+      ? await Employee.findById(req.user.userId)
+          .select('role_id additional_permissions blocked_permissions')
           .lean()
       : null;
-    perms = resolveEffectivePermissions(role, customRole?.permissions);
+
+    if (emp) {
+      const roleDoc = emp.role_id
+        ? await Role.findById(emp.role_id).select('name role_name permissions CrmPermissions').lean()
+        : null;
+      const resolvedRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || role).trim();
+      let managerScope: 'team' | 'all' = 'team';
+      if (resolvedRoleName.toLowerCase() === 'manager' && req.organisationId) {
+        const org = await Organisation.findById(req.organisationId).select('settings.managerScope').lean();
+        if (org?.settings?.managerScope === 'all') managerScope = 'all';
+      }
+      const rolePermsInput = [
+        ...(roleDoc?.permissions || []),
+        ...((roleDoc?.CrmPermissions as string[] | undefined) || []),
+      ];
+      const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
+      const extraPerms = sanitizeTenantPermissions(emp.additional_permissions);
+      const blockedSet = new Set(emp.blocked_permissions || []);
+      perms = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
+        (p) => !blockedSet.has(p)
+      );
+    } else if (isBuiltInTenantRole(role)) {
+      let managerScope: 'team' | 'all' = 'team';
+      if (role.trim().toLowerCase() === 'manager' && req.organisationId) {
+        const org = await Organisation.findById(req.organisationId)
+          .select('settings.managerScope')
+          .lean();
+        if (org?.settings?.managerScope === 'all') {
+          managerScope = 'all';
+        }
+      }
+      perms = resolveEffectivePermissions(role, undefined, managerScope);
+    } else {
+      const customRole = req.organisationId
+        ? await Role.findOne({
+            organisationId: req.organisationId,
+            normalizedName: role.trim().toLowerCase(),
+          })
+            .select('permissions CrmPermissions')
+            .lean()
+        : null;
+      const rolePermsInput = [
+        ...(customRole?.permissions || []),
+        ...((customRole?.CrmPermissions as string[] | undefined) || []),
+      ];
+      perms = resolveEffectivePermissions(role, rolePermsInput);
+    }
   }
 
   req.user.permissions = perms;

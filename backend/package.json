@@ -11,6 +11,7 @@
     "create-superadmin": "tsx src/scripts/create-superadmin.ts",
     "migrate:normalize": "tsx src/scripts/normalize-imported-data.ts",
     "import:roles": "tsx src/scripts/import-legacy-roles.ts",
+    "import:employees": "tsx src/scripts/import-legacy-employees.ts",
     "clean": "rimraf dist"
   },
   "dependencies": {
