@@ -83,7 +83,7 @@ browserActivityRouter.post('/sync', async (req: Request, res: Response): Promise
       const { verifyAccessToken } = await import('../utils/auth.js');
       try {
         const payload = verifyAccessToken(req.headers.authorization.split(' ')[1]);
-        orgId = payload.organisationId;
+        orgId = payload.organisationId ?? undefined;
         targetUserId = payload.userId;
       } catch {
         res.status(401).json({ success: false, message: 'Invalid token.' });

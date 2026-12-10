@@ -214,7 +214,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
 
     if (user.status !== 'active') {
       logAuditEvent({
-        organisationId: user.organisationId,
+        organisationId: user.organisationId ?? undefined,
         userId: user._id,
         actorName: user.name,
         actorEmail: user.email,
@@ -237,7 +237,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       logAuditEvent({
-        organisationId: user.organisationId,
+        organisationId: user.organisationId ?? undefined,
         userId: user._id,
         actorName: user.name,
         actorEmail: user.email,
@@ -333,7 +333,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
     const permissions = resolveEffectivePermissions(user.role, undefined, managerScope);
 
     logAuditEvent({
-      organisationId: user.organisationId,
+      organisationId: user.organisationId ?? undefined,
       userId: user._id,
       actorName: user.name,
       actorEmail: user.email,
@@ -421,14 +421,17 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
       }
     }
 
+    let isPlatformUser = false;
+
     // 2. Check Bearer JWT (if web, or to enrich userId if device had no assignedUserId)
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ') && !authHeader.startsWith('Bearer dev_')) {
       try {
         const payload = verifyAccessToken(authHeader.split(' ')[1]);
         if (!source) {
-          orgId = payload.organisationId;
+          orgId = payload.organisationId ?? undefined;
           userId = payload.userId;
+          isPlatformUser = isPlatformRole(payload.role);
           source = 'web';
         } else if (!userId && payload.userId) {
           userId = payload.userId;
@@ -438,7 +441,7 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
       }
     }
 
-    if (!source || !orgId) {
+    if (!source || (!orgId && !isPlatformUser)) {
       res.status(401).json({
         success: false,
         message: 'Authentication required.',
@@ -464,7 +467,7 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
       actorName: actorName || computerName || 'User',
       actorEmail,
       action: 'AUTH_LOGOUT',
-      category: 'authentication',
+      category: isPlatformUser ? 'platform' : 'authentication',
       severity: 'info',
       resourceType: 'User',
       resourceId: userId || computerId,
@@ -639,7 +642,7 @@ authRouter.patch('/me', authenticateUser, tenantGuard, async (req: Request, res:
     await user.save();
 
     logAuditEvent({
-      organisationId: user.organisationId,
+      organisationId: user.organisationId ?? undefined,
       userId: user._id,
       actorName: user.name,
       actorEmail: user.email,
@@ -737,7 +740,7 @@ authRouter.post(
       await user.save();
 
       logAuditEvent({
-        organisationId: user.organisationId,
+        organisationId: user.organisationId ?? undefined,
         userId: user._id,
         actorName: user.name,
         actorEmail: user.email,

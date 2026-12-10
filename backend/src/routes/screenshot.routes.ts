@@ -75,7 +75,7 @@ screenshotRouter.post('/upload', async (req: Request, res: Response): Promise<vo
     } else if (req.headers.authorization?.startsWith('Bearer ')) {
       try {
         const payload = verifyAccessToken(req.headers.authorization.split(' ')[1]);
-        orgId = payload.organisationId;
+        orgId = payload.organisationId ?? undefined;
         targetUserId = payload.userId;
       } catch {
         res.status(401).json({ success: false, message: 'Invalid token.' });
@@ -347,7 +347,7 @@ screenshotRouter.get('/:id/image', async (req: Request, res: Response): Promise<
         });
         return;
       }
-      orgId = payload.organisationId;
+      orgId = payload.organisationId ?? undefined;
     } catch {
       res.status(401).json({ success: false, message: 'Invalid or expired session token.' });
       return;

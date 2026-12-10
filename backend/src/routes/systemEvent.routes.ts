@@ -68,7 +68,7 @@ systemEventRouter.post('/', async (req: Request, res: Response): Promise<void> =
       const { verifyAccessToken } = await import('../utils/auth.js');
       try {
         const payload = verifyAccessToken(req.headers.authorization.split(' ')[1]);
-        orgId = payload.organisationId;
+        orgId = payload.organisationId ?? undefined;
       } catch {
         res.status(401).json({ success: false, message: 'Invalid token.' });
         return;
