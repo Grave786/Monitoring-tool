@@ -59,7 +59,7 @@ export const AuditLogsPage: React.FC = () => {
         startDate: startDate || undefined,
         endDate: endDate || undefined,
         page,
-        limit: 20,
+        limit: 10,
       }),
   });
 

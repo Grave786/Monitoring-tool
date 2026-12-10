@@ -58,13 +58,13 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
         sort,
         sortDir,
         page,
-        pageSize: 15,
+        pageSize: 10,
       }),
     placeholderData: keepPreviousData,
   });
 
   const tenants = data?.data || [];
-  const pagination = data?.pagination || { total: 0, page: 1, pageSize: 15, totalPages: 1 };
+  const pagination = data?.pagination || { total: 0, page: 1, pageSize: 10, totalPages: 1 };
 
   const handleSort = (field: typeof sort) => {
     if (sort === field) {

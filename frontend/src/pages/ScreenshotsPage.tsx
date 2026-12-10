@@ -73,7 +73,7 @@ export const ScreenshotsPage: React.FC = () => {
         to: sharedFilters.to,
         search: debouncedSearch || undefined,
         page,
-        limit: 24,
+        limit: 10,
       }),
     enabled: isRangeValid,
     placeholderData: keepPreviousData,
@@ -89,7 +89,7 @@ export const ScreenshotsPage: React.FC = () => {
   });
 
   const screenshots = screenshotData?.data || [];
-  const pagination = screenshotData?.pagination || { total: 0, page: 1, limit: 24, totalPages: 1 };
+  const pagination = screenshotData?.pagination || { total: 0, page: 1, limit: 10, totalPages: 1 };
 
   const formatTimestamp = (dateString: string) => {
     const d = new Date(dateString);

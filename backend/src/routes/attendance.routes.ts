@@ -6,6 +6,7 @@ import { Computer } from '../models/Computer.js';
 import { Organisation } from '../models/Organisation.js';
 import { User } from '../models/User.js';
 import { getOrganisationMembers, checkUserSessionValidity } from '../utils/orgMembers.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
@@ -239,6 +240,7 @@ attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Reques
     }
 
     const { from, to, userId, status, search } = parsedQuery.data;
+    const { page, limit, skip, hasPagination } = parsePagination(req.query as Record<string, unknown>, 10, 200);
     let range;
     try {
       range = parseIstDateRange(from, to, 31);
@@ -318,6 +320,13 @@ attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Reques
 
     const avgProductivity = records.length > 0 ? Math.round(sumProductivity / records.length) : 100;
 
+    const totalAttendees = attendees.length;
+    const pagedAttendees = hasPagination
+      ? attendees.slice(skip, skip + limit)
+      : attendees.slice(0, 10);
+    const effectiveLimit = hasPagination ? limit : 10;
+    const pagination = buildPaginationMeta(totalAttendees, hasPagination ? page : 1, effectiveLimit);
+
     res.json({
       success: true,
       data: {
@@ -330,7 +339,8 @@ attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Reques
           currentlyIdle: totalIdleCount,
           averageProductivity: avgProductivity,
         },
-        attendees,
+        attendees: pagedAttendees,
+        pagination,
       },
     });
   } catch (error) {

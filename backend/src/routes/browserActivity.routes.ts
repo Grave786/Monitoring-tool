@@ -5,6 +5,7 @@ import { BrowserActivity, BrowserCategory, SupportedBrowser } from '../models/Br
 import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
 import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/orgMembers.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
@@ -206,6 +207,7 @@ const browserQuerySchema = z.object({
   category: z.string().optional(),
   browser: z.string().optional(),
   search: z.string().optional(),
+  page: z.string().optional(),
   limit: z.string().optional(),
 });
 
@@ -363,7 +365,7 @@ browserActivityRouter.get(
         return;
       }
 
-      const { from, to, date, userId, category, browser, search, limit: limitStr } = parsedQuery.data;
+      const { from, to, date, userId, category, browser, search } = parsedQuery.data;
       let range;
       try {
         range = parseIstDateRange(from || date, to || date, 31);
@@ -375,7 +377,7 @@ browserActivityRouter.get(
         });
         return;
       }
-      const limit = Math.min(parseInt(limitStr || '50', 10) || 50, 150);
+      const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>, 10, 150);
 
       const filter: Record<string, any> = {
         organisationId: new mongoose.Types.ObjectId(orgId),
@@ -405,16 +407,23 @@ browserActivityRouter.get(
         filter.$or = orClauses;
       }
 
-      const timeline = await BrowserActivity.find(filter)
-        .populate('userId', 'name email department')
-        .populate('computerId', 'computerName osPlatform')
-        .sort({ lastActiveAt: -1 })
-        .limit(limit)
-        .lean();
+      const [total, timeline] = await Promise.all([
+        BrowserActivity.countDocuments(filter),
+        BrowserActivity.find(filter)
+          .populate('userId', 'name email department')
+          .populate('computerId', 'computerName osPlatform')
+          .sort({ lastActiveAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+
+      const pagination = buildPaginationMeta(total, page, limit);
 
       res.status(200).json({
         success: true,
         data: timeline,
+        pagination,
       });
     } catch (err: unknown) {
       logger.error('Error in /api/v1/browser-activity/timeline:', err);

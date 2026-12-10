@@ -5,6 +5,7 @@ import { AppActivity, AppCategory } from '../models/AppActivity.js';
 import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
 import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/orgMembers.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
@@ -173,6 +174,7 @@ const appActivityQuerySchema = z.object({
   isProductive: z.enum(['true', 'false']).optional(),
   processName: z.string().optional(),
   search: z.string().optional(),
+  page: z.string().optional(),
   limit: z.string().optional(),
 });
 
@@ -327,7 +329,8 @@ appActivityRouter.get('/timeline', authenticateUser, tenantGuard, async (req: Re
       return;
     }
 
-    const { from, to, date, userId, processName, category, isProductive, search, limit = '100' } = parsedQuery.data;
+    const { from, to, date, userId, processName, category, isProductive, search } = parsedQuery.data;
+    const { page, limit: limitNum, skip } = parsePagination(req.query as Record<string, unknown>, 10, 300);
     let range;
     try {
       range = parseIstDateRange(from || date, to || date, 31);
@@ -363,16 +366,23 @@ appActivityRouter.get('/timeline', authenticateUser, tenantGuard, async (req: Re
       query.$or = orClauses;
     }
 
-    const logs = await AppActivity.find(query)
-      .populate('userId', 'name email department')
-      .populate('computerId', 'computerName osPlatform')
-      .sort({ activeDurationSeconds: -1, lastActiveAt: -1 })
-      .limit(Math.min(parseInt(String(limit), 10) || 100, 300));
+    const [total, logs] = await Promise.all([
+      AppActivity.countDocuments(query),
+      AppActivity.find(query)
+        .populate('userId', 'name email department')
+        .populate('computerId', 'computerName osPlatform')
+        .sort({ activeDurationSeconds: -1, lastActiveAt: -1 })
+        .skip(skip)
+        .limit(limitNum),
+    ]);
+
+    const pagination = buildPaginationMeta(total, page, limitNum);
 
     res.json({
       success: true,
       data: logs,
-      meta: { count: logs.length },
+      meta: { count: logs.length, ...pagination },
+      pagination,
     });
   } catch (error) {
     logger.error(`Error querying activity timeline: ${(error as Error).message}`);

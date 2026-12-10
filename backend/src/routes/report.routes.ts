@@ -12,6 +12,7 @@ import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { parseIstDateRange, escapeRegex } from '../utils/istTime.js';
+import { buildPaginationMeta } from '../utils/pagination.js';
 
 export const reportRouter = Router();
 
@@ -30,7 +31,7 @@ const reportFilterSchema = z.object({
   role: z.string().optional(),
   search: z.string().optional(),
   page: z.coerce.number().min(1).default(1),
-  limit: z.coerce.number().min(1).max(100).default(20),
+  limit: z.coerce.number().min(1).max(100).default(10),
 });
 
 // --------------------------------------------------------------------------
@@ -449,12 +450,7 @@ reportRouter.get('/employees', async (req: Request, res: Response): Promise<void
     res.json({
       success: true,
       data: employeeData,
-      pagination: {
-        total: totalUsers,
-        page,
-        limit,
-        totalPages: Math.ceil(totalUsers / limit),
-      },
+      pagination: buildPaginationMeta(totalUsers, page, limit),
     });
   } catch (error) {
     logger.error('Failed to fetch employee performance report', { error });

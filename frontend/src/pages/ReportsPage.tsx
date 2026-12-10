@@ -100,7 +100,7 @@ export const ReportsPage: React.FC = () => {
         department: department === 'all' ? undefined : department,
         search: debouncedSearch || undefined,
         page,
-        limit: 15,
+        limit: 10,
       }),
     enabled: isRangeValid,
     placeholderData: keepPreviousData,

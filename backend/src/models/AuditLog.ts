@@ -21,6 +21,8 @@ export type AuditAction =
   | 'POLICY_RETENTION_PURGE'
   // Roles & RBAC
   | 'ROLE_CREATED'
+  | 'ROLE_UPDATED'
+  | 'ROLE_DELETED'
   | 'ROLE_PERMISSIONS_CHANGED'
   // Platform Super Admin
   | 'PLATFORM_SUPERADMIN_CREATED'

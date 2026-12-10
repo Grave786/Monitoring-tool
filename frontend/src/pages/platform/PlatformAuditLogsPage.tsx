@@ -58,13 +58,13 @@ export const PlatformAuditLogsPage: React.FC = () => {
         to,
         search: debouncedSearch || undefined,
         page,
-        pageSize: 20,
+        pageSize: 10,
       }),
     placeholderData: keepPreviousData,
   });
 
   const logs = data?.data || [];
-  const pagination = data?.pagination || { total: 0, page: 1, pageSize: 20, totalPages: 1 };
+  const pagination = data?.pagination || { total: 0, page: 1, pageSize: 10, totalPages: 1 };
 
   const handleReset = () => {
     setFrom(todayIst);

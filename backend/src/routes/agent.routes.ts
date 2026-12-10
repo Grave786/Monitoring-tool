@@ -12,6 +12,7 @@ import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { isPlatformRole } from '../config/roles.js';
 import { normalizeMemberStatus } from '../utils/orgMembers.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
@@ -355,9 +356,20 @@ agentRouter.post('/heartbeat', authenticateDevice, async (req: Request, res: Res
 agentRouter.get('/devices', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
-    const computers = await Computer.find({ organisationId: orgId })
+    const { page, limit, skip, hasPagination } = parsePagination(
+      req.query as Record<string, unknown>,
+      10,
+      200
+    );
+
+    const total = await Computer.countDocuments({ organisationId: orgId });
+    const query = Computer.find({ organisationId: orgId })
       .populate('assignedUserId', 'name email role department')
       .sort({ lastHeartbeatAt: -1 });
+    if (hasPagination) {
+      query.skip(skip).limit(limit);
+    }
+    const computers = await query;
 
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
 
@@ -381,10 +393,14 @@ agentRouter.get('/devices', authenticateUser, tenantGuard, async (req: Request, 
       };
     });
 
+    const effectiveLimit = hasPagination ? limit : Math.max(1, total);
+    const pagination = buildPaginationMeta(total, hasPagination ? page : 1, effectiveLimit);
+
     res.json({
       success: true,
       data: formatted,
-      meta: { count: formatted.length },
+      meta: { count: formatted.length, ...pagination },
+      pagination,
     });
   } catch (error) {
     logger.error(`Error listing devices: ${(error as Error).message}`);

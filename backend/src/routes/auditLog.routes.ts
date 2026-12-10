@@ -4,6 +4,7 @@ import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { logger } from '../utils/logger.js';
 
 export const auditLogRouter = Router();
@@ -26,8 +27,7 @@ auditLogRouter.get('/', async (req: Request, res: Response): Promise<void> => {
     const search = req.query.search as string | undefined;
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>, 10, 100);
 
     const filter: any = { organisationId: orgId };
 
@@ -67,7 +67,7 @@ auditLogRouter.get('/', async (req: Request, res: Response): Promise<void> => {
       AuditLog.countDocuments(filter),
       AuditLog.find(filter)
         .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
+        .skip(skip)
         .limit(limit)
         .lean(),
       AuditLog.aggregate([
@@ -112,12 +112,7 @@ auditLogRouter.get('/', async (req: Request, res: Response): Promise<void> => {
         createdAt: log.createdAt,
       })),
       stats,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-      },
+      pagination: buildPaginationMeta(total, page, limit),
     });
   } catch (error) {
     logger.error('Failed to retrieve audit log entries', { error });

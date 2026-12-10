@@ -69,7 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
       title: 'ORGANISATION & ACCESS',
       items: [
         { label: 'Organisation Settings', icon: Settings, path: '/settings', isImplemented: true },
-        { label: 'Roles & RBAC', icon: KeyRound, path: '/users', isImplemented: true },
+        { label: 'Roles & RBAC', icon: KeyRound, path: '/roles', isImplemented: true },
         { label: 'Workforce Reports', icon: FileBarChart2, path: '/reports', isImplemented: true },
         { label: 'Audit Logs', icon: ScrollText, path: '/audit-logs', isImplemented: true },
       ],

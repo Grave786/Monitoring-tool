@@ -241,10 +241,10 @@ screenshotRouter.get(
         return;
       }
 
-      const { userId, date, from, to, processName, search, page = '1', limit = '24' } = parsedQuery.data;
+      const { userId, date, from, to, processName, search, page = '1', limit = '10' } = parsedQuery.data;
 
       const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
-      const limitNum = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 24));
+      const limitNum = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 10));
       const skip = (pageNum - 1) * limitNum;
 
       const filter: Record<string, any> = {
@@ -321,7 +321,8 @@ screenshotRouter.get(
           total: totalCount,
           page: pageNum,
           limit: limitNum,
-          totalPages: Math.ceil(totalCount / limitNum),
+          totalPages: Math.max(1, Math.ceil(totalCount / limitNum)),
+          hasMore: pageNum * limitNum < totalCount,
         },
       });
     } catch (err: unknown) {

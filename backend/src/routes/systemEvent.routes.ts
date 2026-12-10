@@ -5,6 +5,7 @@ import { SystemEvent, SystemEventType } from '../models/SystemEvent.js';
 import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
 import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/orgMembers.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { logger } from '../utils/logger.js';
@@ -176,6 +177,7 @@ const systemEventsQuerySchema = z.object({
   to: z.string().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  page: z.string().optional(),
   limit: z.string().optional(),
 });
 
@@ -193,7 +195,8 @@ systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, r
       return;
     }
 
-    const { computerId, userId, eventType, search, from, to, startDate, endDate, limit = '100' } = parsedQuery.data;
+    const { computerId, userId, eventType, search, from, to, startDate, endDate } = parsedQuery.data;
+    const { page, limit: limitNum, skip } = parsePagination(req.query as Record<string, unknown>, 10, 500);
 
     const query: Record<string, unknown> = { organisationId: orgId };
 
@@ -242,16 +245,23 @@ systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, r
       query.$or = orClauses;
     }
 
-    const events = await SystemEvent.find(query)
-      .populate('computerId', 'computerName machineGuid osPlatform')
-      .populate('userId', 'name email department')
-      .sort({ eventTimestamp: -1 })
-      .limit(Math.min(parseInt(String(limit), 10) || 100, 500));
+    const [total, events] = await Promise.all([
+      SystemEvent.countDocuments(query),
+      SystemEvent.find(query)
+        .populate('computerId', 'computerName machineGuid osPlatform')
+        .populate('userId', 'name email department')
+        .sort({ eventTimestamp: -1 })
+        .skip(skip)
+        .limit(limitNum),
+    ]);
+
+    const pagination = buildPaginationMeta(total, page, limitNum);
 
     res.json({
       success: true,
       data: events,
-      meta: { count: events.length },
+      meta: { count: events.length, ...pagination },
+      pagination,
     });
   } catch (error) {
     logger.error(`Error querying system events: ${(error as Error).message}`);

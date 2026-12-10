@@ -5,6 +5,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { DashboardOverview } from './pages/DashboardOverview';
 import { UsersManagement } from './pages/UsersManagement';
+import { RolesPage } from './pages/RolesPage';
 import { DevicesManagement } from './pages/DevicesManagement';
 import { OrganisationSettingsPage } from './pages/OrganisationSettings';
 import { AttendancePage } from './pages/AttendancePage';
@@ -40,6 +41,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/screenshots': 'Screenshots',
   '/system-monitoring': 'System Monitoring',
   '/users': 'Employees & Users',
+  '/roles': 'Roles & RBAC',
   '/devices': 'Computers & Agents',
   '/reports': 'Reports',
   '/audit-logs': 'Audit Logs',
@@ -266,6 +268,8 @@ const AppShell: React.FC = () => {
         return <SystemMonitoringPage />;
       case '/users':
         return <UsersManagement />;
+      case '/roles':
+        return <RolesPage />;
       case '/devices':
         return <DevicesManagement />;
       case '/reports':

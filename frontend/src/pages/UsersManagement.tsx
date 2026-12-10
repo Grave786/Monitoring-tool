@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Dropdown } from '../components/common/Dropdown';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { InfiniteScrollFooter } from '../components/common/InfiniteScrollFooter';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchUsersDirectory,
   createTenantUser,
@@ -28,8 +29,6 @@ import {
   KeyRound,
   Copy,
   Check,
-  ChevronLeft,
-  ChevronRight,
   X,
   AlertCircle,
 } from 'lucide-react';
@@ -42,7 +41,6 @@ export const UsersManagement: React.FC = () => {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [page, setPage] = useState(1);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,19 +65,45 @@ export const UsersManagement: React.FC = () => {
   const [department, setDepartment] = useState('');
   const [designation, setDesignation] = useState('');
 
-  const { data: usersResponse, isLoading } = useQuery({
-    queryKey: ['users', roleFilter, statusFilter, search, page],
-    queryFn: () =>
+  const {
+    data: usersPages,
+    isLoading,
+    isError,
+    error: usersError,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
+    queryKey: ['users', roleFilter, statusFilter, search],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
       fetchUsersDirectory({
         role: roleFilter || undefined,
         status: statusFilter || undefined,
         search: search || undefined,
-        page,
-        limit: 20,
+        page: pageParam,
+        limit: 10,
       }),
+    getNextPageParam: (lastPage) =>
+      lastPage.meta.hasMore ? lastPage.meta.page + 1 : undefined,
   });
-  const users = usersResponse?.items || [];
-  const meta = usersResponse?.meta || { count: 0, total: 0, page: 1, limit: 20, totalPages: 1 };
+
+  const users = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: User[] = [];
+    for (const p of usersPages?.pages || []) {
+      for (const u of p.items) {
+        const key = String(u._id || u.id || '');
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          merged.push(u);
+        }
+      }
+    }
+    return merged;
+  }, [usersPages]);
+
+  const totalMembers = usersPages?.pages[0]?.meta.total ?? users.length;
 
   const { data: customRoles = [] } = useQuery<CustomRole[]>({
     queryKey: ['roles'],
@@ -312,7 +336,6 @@ export const UsersManagement: React.FC = () => {
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
-              setPage(1);
             }}
             className="w-full pl-9 pr-3 py-1.5 bg-slate-950/80 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-500 transition"
           />
@@ -326,7 +349,6 @@ export const UsersManagement: React.FC = () => {
             value={roleFilter}
             onChange={(val) => {
               setRoleFilter(val);
-              setPage(1);
             }}
             minMenuWidth={170}
             options={[
@@ -346,7 +368,6 @@ export const UsersManagement: React.FC = () => {
             value={statusFilter}
             onChange={(val) => {
               setStatusFilter(val);
-              setPage(1);
             }}
             minMenuWidth={150}
             options={[
@@ -381,6 +402,12 @@ export const UsersManagement: React.FC = () => {
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
                     Loading tenant directory...
+                  </td>
+                </tr>
+              ) : isError ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-12 text-center text-red-400">
+                    {(usersError as Error)?.message || 'Failed to load users.'}
                   </td>
                 </tr>
               ) : users.length === 0 ? (
@@ -495,33 +522,14 @@ export const UsersManagement: React.FC = () => {
           </table>
         </div>
 
-        {/* Pagination */}
-        <div className="px-6 py-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 bg-slate-950/40">
-          <span>
-            Showing {users.length} of {meta.total} member{meta.total === 1 ? '' : 's'}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={meta.page <= 1}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              Prev
-            </button>
-            <span className="text-slate-300 font-medium">
-              Page {meta.page} of {meta.totalPages}
-            </span>
-            <button
-              onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
-              disabled={meta.page >= meta.totalPages}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
-            >
-              Next
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
+        <InfiniteScrollFooter
+          loadedCount={users.length}
+          totalCount={totalMembers}
+          hasNextPage={Boolean(hasNextPage)}
+          isFetchingNextPage={isFetchingNextPage}
+          onLoadMore={() => fetchNextPage()}
+          itemLabel="members"
+        />
       </div>
 
       {/* ADD / EDIT USER MODAL */}

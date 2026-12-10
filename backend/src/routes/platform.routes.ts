@@ -305,8 +305,10 @@ platformRouter.get('/tenants', async (req: Request, res: Response): Promise<void
       pagination: {
         total,
         page,
+        limit: pageSize,
         pageSize,
         totalPages: Math.max(1, Math.ceil(total / pageSize)),
+        hasMore: page * pageSize < total,
       },
     });
   } catch (error) {
@@ -1232,8 +1234,10 @@ platformRouter.get('/audit-logs', async (req: Request, res: Response): Promise<v
       pagination: {
         total,
         page,
+        limit: pageSize,
         pageSize,
         totalPages: Math.max(1, Math.ceil(total / pageSize)),
+        hasMore: page * pageSize < total,
       },
     });
   } catch (error) {

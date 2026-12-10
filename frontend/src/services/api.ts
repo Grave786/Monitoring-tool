@@ -49,9 +49,12 @@ export interface CustomRole {
   _id: string;
   organisationId: string;
   name: string;
+  role_name?: string;
   normalizedName: string;
   monitoringLevel: 'level_1' | 'level_2';
+  permissions?: string[];
   createdAt?: string;
+  created_at?: string;
 }
 
 export interface OrganisationSettings {
@@ -365,6 +368,7 @@ export interface UsersDirectoryMeta {
   page: number;
   limit: number;
   totalPages: number;
+  hasMore?: boolean;
 }
 
 export async function fetchUsersDirectory(filters?: {
@@ -488,9 +492,43 @@ export async function fetchRoles(): Promise<CustomRole[]> {
 }
 
 
+export async function fetchRolesDirectory(filters?: {
+  search?: string;
+  monitoringLevel?: string;
+  page?: number;
+  limit?: number;
+}): Promise<{ items: CustomRole[]; meta: UsersDirectoryMeta }> {
+  const params = new URLSearchParams();
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.monitoringLevel) params.set('monitoringLevel', filters.monitoringLevel);
+  params.set('page', String(filters?.page || 1));
+  params.set('limit', String(filters?.limit || 10));
+
+  const response = await fetch(apiUrl(`/api/v1/roles?${params.toString()}`), {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch roles');
+  }
+  return {
+    items: data.data || [],
+    meta: data.pagination || data.meta || {
+      count: (data.data || []).length,
+      total: (data.data || []).length,
+      page: filters?.page || 1,
+      limit: filters?.limit || 10,
+      totalPages: 1,
+      hasMore: false,
+    },
+  };
+}
+
+
 export async function createCustomRole(payload: {
   name: string;
   monitoringLevel: 'level_1' | 'level_2';
+  permissions?: string[];
 }): Promise<CustomRole> {
   const response = await fetch(apiUrl('/api/v1/roles'), {
     method: 'POST',
@@ -502,6 +540,39 @@ export async function createCustomRole(payload: {
     throw new Error(data.message || 'Failed to create role');
   }
   return data.data;
+}
+
+
+export async function updateCustomRole(
+  roleId: string,
+  payload: {
+    name?: string;
+    monitoringLevel?: 'level_1' | 'level_2';
+    permissions?: string[];
+  }
+): Promise<CustomRole> {
+  const response = await fetch(apiUrl(`/api/v1/roles/${roleId}`), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update role');
+  }
+  return data.data;
+}
+
+
+export async function deleteCustomRole(roleId: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/v1/roles/${roleId}`), {
+    method: 'DELETE',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to delete role');
+  }
 }
 
 
@@ -569,6 +640,7 @@ export interface AttendanceTodayResponse {
     averageProductivity: number;
   };
   attendees: AttendanceAttendee[];
+  pagination?: UsersDirectoryMeta;
 }
 
 export async function fetchTodayAttendance(filters?: {
@@ -577,6 +649,8 @@ export async function fetchTodayAttendance(filters?: {
   userId?: string;
   status?: string;
   search?: string;
+  page?: number;
+  limit?: number;
 }): Promise<AttendanceTodayResponse> {
   const params = new URLSearchParams();
   if (filters?.from) params.set('from', filters.from);
@@ -584,6 +658,8 @@ export async function fetchTodayAttendance(filters?: {
   if (filters?.userId) params.set('userId', filters.userId);
   if (filters?.status) params.set('status', filters.status);
   if (filters?.search) params.set('search', filters.search);
+  if (filters?.page !== undefined) params.set('page', String(filters.page));
+  if (filters?.limit !== undefined) params.set('limit', String(filters.limit));
 
   const qs = params.toString();
   const response = await fetch(apiUrl(qs ? `/api/v1/attendance/today?${qs}` : '/api/v1/attendance/today'), {

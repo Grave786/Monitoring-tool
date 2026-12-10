@@ -12,6 +12,7 @@ import { requireRoles } from '../middlewares/rbac.middleware.js';
 import { isPlatformRole } from '../config/roles.js';
 import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { escapeRegex } from '../utils/istTime.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 
@@ -39,26 +40,27 @@ userRouter.get('/', async (req: Request, res: Response): Promise<void> => {
     });
 
     const total = allMembers.length;
-    const hasPagination = page !== undefined || limit !== undefined;
-    const pageNum = Math.max(1, parseInt(String(page || '1'), 10) || 1);
-    const limitNum = hasPagination
-      ? Math.min(200, Math.max(1, parseInt(String(limit || '20'), 10) || 20))
-      : total || 1;
+    const { page: pageNum, limit: limitNum, skip, hasPagination } = parsePagination(
+      req.query as Record<string, unknown>,
+      10,
+      200
+    );
 
     const paged = hasPagination
-      ? allMembers.slice((pageNum - 1) * limitNum, pageNum * limitNum)
+      ? allMembers.slice(skip, skip + limitNum)
       : allMembers;
+
+    const effectiveLimit = hasPagination ? limitNum : Math.max(1, total);
+    const meta = buildPaginationMeta(total, hasPagination ? pageNum : 1, effectiveLimit);
 
     res.json({
       success: true,
       data: paged,
       meta: {
         count: paged.length,
-        total,
-        page: pageNum,
-        limit: limitNum,
-        totalPages: Math.max(1, Math.ceil(total / limitNum)),
+        ...meta,
       },
+      pagination: meta,
     });
   } catch (error) {
     logger.error(`Error listing users: ${(error as Error).message}`);
