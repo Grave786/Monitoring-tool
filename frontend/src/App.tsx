@@ -102,7 +102,7 @@ const AppShell: React.FC = () => {
     navigate('/profile');
   };
 
-  const { data: healthData, isLoading: healthLoading, refetch } = useQuery({
+  const { data: healthData, isLoading: healthLoading, } = useQuery({
     queryKey: ['system-health'],
     queryFn: fetchSystemHealth,
     refetchInterval: 10000,
