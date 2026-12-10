@@ -57,6 +57,22 @@ const EmployeeSchema = new Schema<IEmployee>(
   {
     collection: 'employees',
     strict: false,
+    toJSON: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.password;
+        delete ret.passwordHash;
+        delete ret.previewPassword;
+        return ret;
+      },
+    },
+    toObject: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.password;
+        delete ret.passwordHash;
+        delete ret.previewPassword;
+        return ret;
+      },
+    },
   }
 );
 

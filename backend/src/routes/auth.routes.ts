@@ -167,6 +167,107 @@ const loginSchema = z.object({
   organisationSlug: z.string().optional(),
 });
 
+async function authenticateLegacyEmployee(
+  employee: any,
+  password: string,
+  req: Request,
+  res: Response
+): Promise<void> {
+  const empStatus = String(employee.status || '').trim().toLowerCase();
+  if (empStatus !== 'active' && empStatus !== 'approved') {
+    res.status(403).json({
+      success: false,
+      message: 'Your account is suspended or inactive. Please contact your administrator.',
+      errorCode: 'ACCOUNT_INACTIVE',
+    });
+    return;
+  }
+
+  const isEmpMatch = await employee.comparePassword(password);
+  if (!isEmpMatch) {
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  const empOrg = await Organisation.findOne({
+    $or: [{ org_id: employee.org_id }, { slug: String(employee.org_id || '').toLowerCase() }],
+  });
+  if (!empOrg || empOrg.status === 'suspended') {
+    res.status(403).json({
+      success: false,
+      message: 'Organisation is suspended or unavailable.',
+      errorCode: 'ORGANISATION_SUSPENDED',
+    });
+    return;
+  }
+
+  const roleDoc = employee.role_id ? await Role.findById(employee.role_id).lean() : null;
+  const rawRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || 'employee').trim();
+  const resolvedRoleName = isPlatformRole(rawRoleName) ? 'employee' : rawRoleName;
+
+  const managerScope = empOrg.settings?.managerScope === 'all' ? 'all' : 'team';
+  const rolePermsInput = [
+    ...(roleDoc?.permissions || []),
+    ...((roleDoc?.CrmPermissions as string[] | undefined) || []),
+  ];
+  const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
+  const extraPerms = sanitizeTenantPermissions(employee.additional_permissions);
+  const blockedSet = new Set(employee.blocked_permissions || []);
+  const finalPermissions = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
+    (p) => !blockedSet.has(p)
+  );
+
+  const displayName =
+    employee.name ||
+    [employee.first_name, employee.last_name].filter(Boolean).join(' ').trim() ||
+    employee.email;
+
+  const tokens = generateTokenPair({
+    userId: employee._id.toString(),
+    organisationId: empOrg._id.toString(),
+    role: resolvedRoleName,
+    email: employee.email,
+  });
+
+  logAuditEvent({
+    organisationId: empOrg._id,
+    userId: employee._id as any,
+    actorName: displayName,
+    actorEmail: employee.email,
+    action: 'AUTH_LOGIN_SUCCESS',
+    category: 'authentication',
+    severity: 'info',
+    resourceType: 'Employee',
+    resourceId: employee._id.toString(),
+    description: `Successful employee authentication for ${displayName} (${resolvedRoleName})`,
+    req,
+  });
+
+  res.json({
+    success: true,
+    message: 'Login successful.',
+    data: {
+      tokens,
+      user: {
+        id: employee._id,
+        emp_id: employee.emp_id,
+        name: displayName,
+        first_name: employee.first_name,
+        last_name: employee.last_name,
+        email: employee.email,
+        role: resolvedRoleName,
+        permissions: finalPermissions,
+      },
+      organisation: normalizeOrganisationDoc(empOrg),
+      permissions: finalPermissions,
+    },
+  });
+}
+
 // POST /login
 authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
@@ -238,100 +339,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
         return;
       }
 
-      const empStatus = String(employee.status || '').trim().toLowerCase();
-      if (empStatus !== 'active' && empStatus !== 'approved') {
-        res.status(403).json({
-          success: false,
-          message: 'Your account is suspended or inactive. Please contact your administrator.',
-          errorCode: 'ACCOUNT_INACTIVE',
-        });
-        return;
-      }
-
-      const isEmpMatch = await employee.comparePassword(password);
-      if (!isEmpMatch) {
-        res.status(401).json({
-          success: false,
-          message: 'Invalid email or password.',
-          errorCode: 'INVALID_CREDENTIALS',
-        });
-        return;
-      }
-
-      const empOrg = await Organisation.findOne({
-        $or: [{ org_id: employee.org_id }, { slug: String(employee.org_id || '').toLowerCase() }],
-      });
-      if (!empOrg || empOrg.status === 'suspended') {
-        res.status(403).json({
-          success: false,
-          message: 'Organisation is suspended or unavailable.',
-          errorCode: 'ORGANISATION_SUSPENDED',
-        });
-        return;
-      }
-
-      const roleDoc = employee.role_id ? await Role.findById(employee.role_id).lean() : null;
-      const resolvedRoleName = String(
-        roleDoc?.name || (roleDoc as any)?.role_name || 'employee'
-      ).trim();
-
-      const managerScope = empOrg.settings?.managerScope === 'all' ? 'all' : 'team';
-      const rolePermsInput = [
-        ...(roleDoc?.permissions || []),
-        ...((roleDoc?.CrmPermissions as string[] | undefined) || []),
-      ];
-      const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
-      const extraPerms = sanitizeTenantPermissions(employee.additional_permissions);
-      const blockedSet = new Set(employee.blocked_permissions || []);
-      const finalPermissions = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
-        (p) => !blockedSet.has(p)
-      );
-
-      const displayName =
-        employee.name ||
-        [employee.first_name, employee.last_name].filter(Boolean).join(' ').trim() ||
-        employee.email;
-
-      const tokens = generateTokenPair({
-        userId: employee._id.toString(),
-        organisationId: empOrg._id.toString(),
-        role: resolvedRoleName,
-        email: employee.email,
-      });
-
-      logAuditEvent({
-        organisationId: empOrg._id,
-        userId: employee._id as any,
-        actorName: displayName,
-        actorEmail: employee.email,
-        action: 'AUTH_LOGIN_SUCCESS',
-        category: 'authentication',
-        severity: 'info',
-        resourceType: 'Employee',
-        resourceId: employee._id.toString(),
-        description: `Successful employee authentication for ${displayName} (${resolvedRoleName})`,
-        req,
-      });
-
-      res.json({
-        success: true,
-        message: 'Login successful.',
-        data: {
-          tokens,
-          user: {
-            id: employee._id,
-            emp_id: employee.emp_id,
-            name: displayName,
-            first_name: employee.first_name,
-            last_name: employee.last_name,
-            email: employee.email,
-            role: resolvedRoleName,
-            permissions: finalPermissions,
-          },
-          organisation: normalizeOrganisationDoc(empOrg),
-          permissions: finalPermissions,
-        },
-      });
+      await authenticateLegacyEmployee(employee, password, req, res);
       return;
     }
 
@@ -365,7 +373,28 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       return;
     }
 
-    const isMatch = user.passwordHash ? await user.comparePassword(password) : false;
+    if (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId)) {
+      const empQuery: Record<string, unknown> = {
+        _id: user._id,
+        email: { $regex: `^${escapeRegex(email.trim())}$`, $options: 'i' },
+      };
+      if (targetOrgDoc) {
+        empQuery.org_id = targetOrgDoc.org_id || targetOrgDoc.slug;
+      }
+      const employee = await Employee.findOne(empQuery);
+      if (employee) {
+        await authenticateLegacyEmployee(employee, password, req, res);
+        return;
+      }
+      res.status(401).json({
+        success: false,
+        message: 'Invalid email or password.',
+        errorCode: 'INVALID_CREDENTIALS',
+      });
+      return;
+    }
+
+    const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       logAuditEvent({
         organisationId: user.organisationId ?? undefined,
@@ -630,9 +659,25 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
 // GET /me
 authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Promise<void> => {
   try {
-    const user = await User.findById(req.user?.userId).select('-passwordHash');
-    if (!user) {
-      const employee = await Employee.findById(req.user?.userId).select('-password').lean();
+    const user = await User.findById(req.user?.userId).select('-passwordHash -password -previewPassword');
+    if (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId))) {
+      if (user) {
+        const userNormStatus = String(user.status || '').trim().toLowerCase();
+        const userAllowed =
+          user.isActive !== false &&
+          (userNormStatus === 'active' ||
+            userNormStatus === 'approved' ||
+            (userNormStatus === '' && user.isActive === true));
+        if (!userAllowed) {
+          res.status(403).json({
+            success: false,
+            message: 'Your account is suspended or inactive. Please contact your administrator.',
+            errorCode: 'ACCOUNT_INACTIVE',
+          });
+          return;
+        }
+      }
+      const employee = await Employee.findById(req.user?.userId).select('-password -passwordHash -previewPassword').lean();
       if (!employee) {
         res.status(404).json({
           success: false,
@@ -655,9 +700,10 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
       }
 
       const roleDoc = employee.role_id ? await Role.findById(employee.role_id).lean() : null;
-      const resolvedRoleName = String(
+      const rawRoleName = String(
         roleDoc?.name || (roleDoc as any)?.role_name || req.user?.role || 'employee'
       ).trim();
+      const resolvedRoleName = isPlatformRole(rawRoleName) ? 'employee' : rawRoleName;
 
       const managerScope = empOrg.settings?.managerScope === 'all' ? 'all' : 'team';
       const rolePermsInput = [
@@ -966,7 +1012,23 @@ authRouter.post('/refresh', async (req: Request, res: Response): Promise<void> =
 
     const payload = verifyRefreshToken(refreshToken);
     const user = await User.findById(payload.userId);
-    if (!user) {
+    if (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId))) {
+      if (user) {
+        const userNormStatus = String(user.status || '').trim().toLowerCase();
+        const userAllowed =
+          user.isActive !== false &&
+          (userNormStatus === 'active' ||
+            userNormStatus === 'approved' ||
+            (userNormStatus === '' && user.isActive === true));
+        if (!userAllowed) {
+          res.status(401).json({
+            success: false,
+            message: 'Invalid session or deactivated user.',
+            errorCode: 'USER_INVALID',
+          });
+          return;
+        }
+      }
       const employee = await Employee.findById(payload.userId);
       const empStatus = String(employee?.status || '').trim().toLowerCase();
       if (!employee || (empStatus !== 'active' && empStatus !== 'approved')) {
@@ -989,7 +1051,8 @@ authRouter.post('/refresh', async (req: Request, res: Response): Promise<void> =
         return;
       }
       const roleDoc = employee.role_id ? await Role.findById(employee.role_id).lean() : null;
-      const resolvedRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || 'employee').trim();
+      const rawRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || 'employee').trim();
+      const resolvedRoleName = isPlatformRole(rawRoleName) ? 'employee' : rawRoleName;
       const tokens = generateTokenPair({
         userId: employee._id.toString(),
         organisationId: empOrg._id.toString(),

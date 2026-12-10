@@ -28,7 +28,8 @@ export async function resolveRequestPermissions(req: Request): Promise<Permissio
       const roleDoc = emp.role_id
         ? await Role.findById(emp.role_id).select('name role_name permissions CrmPermissions').lean()
         : null;
-      const resolvedRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || role).trim();
+      const rawRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || role).trim();
+      const resolvedRoleName = isPlatformRole(rawRoleName) ? 'employee' : rawRoleName;
       let managerScope: 'team' | 'all' = 'team';
       if (resolvedRoleName.toLowerCase() === 'manager' && req.organisationId) {
         const org = await Organisation.findById(req.organisationId).select('settings.managerScope').lean();

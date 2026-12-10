@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Computer } from '../models/Computer.js';
 import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
+import { Employee } from '../models/Employee.js';
 import { Role, BUILT_IN_ROLES } from '../models/Role.js';
 import { generateSecureDeviceToken } from '../utils/auth.js';
 import { authenticateDevice } from '../middlewares/deviceAuth.middleware.js';
@@ -124,6 +125,37 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
           }).lean();
           if (customRole) {
             monitoringLevel = customRole.monitoringLevel;
+          }
+        }
+      } else {
+        const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const orgKeys = [targetOrg.org_id, targetOrg.slug].filter(Boolean);
+        const employee = orgKeys.length
+          ? await Employee.findOne({
+              email: { $regex: `^${escapedEmail}$`, $options: 'i' },
+              org_id: { $in: orgKeys },
+            }).lean()
+          : null;
+        if (employee) {
+          const empStatus = String(employee.status || '').trim().toLowerCase();
+          if (empStatus === 'active' || empStatus === 'approved') {
+            assignedUserId = employee._id;
+            assignedUserName =
+              employee.name ||
+              [employee.first_name, employee.last_name].filter(Boolean).join(' ').trim() ||
+              employee.email;
+            assignedUserEmailResolved = employee.email;
+
+            const roleDoc = employee.role_id ? await Role.findById(employee.role_id).lean() : null;
+            const rawRoleName = String(roleDoc?.name || (roleDoc as any)?.role_name || 'employee').trim();
+            const safeRoleLower = isPlatformRole(rawRoleName) ? 'employee' : rawRoleName.toLowerCase();
+            if (['hr', 'manager', 'bda'].includes(safeRoleLower)) {
+              monitoringLevel = 'level_1';
+            } else if (safeRoleLower === 'employee' || safeRoleLower === 'admin') {
+              monitoringLevel = 'level_2';
+            } else if (roleDoc?.monitoringLevel) {
+              monitoringLevel = roleDoc.monitoringLevel;
+            }
           }
         }
       }

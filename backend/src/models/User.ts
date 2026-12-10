@@ -111,6 +111,22 @@ const UserSchema = new Schema<IUser>(
   },
   {
     timestamps: true,
+    toJSON: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.passwordHash;
+        delete ret.password;
+        delete ret.previewPassword;
+        return ret;
+      },
+    },
+    toObject: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.passwordHash;
+        delete ret.password;
+        delete ret.previewPassword;
+        return ret;
+      },
+    },
   }
 );
 

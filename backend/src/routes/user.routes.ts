@@ -34,7 +34,7 @@ userRouter.get('/', async (req: Request, res: Response): Promise<void> => {
     }
 
     const users = await User.find(query)
-      .select('-passwordHash')
+      .select('-passwordHash -password -previewPassword')
       .sort({ createdAt: -1 })
       .limit(100);
 
@@ -176,7 +176,7 @@ userRouter.get('/:id', async (req: Request, res: Response): Promise<void> => {
     const user = await User.findOne({
       _id: req.params.id,
       organisationId: req.organisationId,
-    }).select('-passwordHash');
+    }).select('-passwordHash -password -previewPassword');
 
     if (!user) {
       res.status(404).json({
