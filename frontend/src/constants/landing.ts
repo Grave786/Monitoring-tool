@@ -26,11 +26,6 @@ export const LANDING_FEATURES = [
       'Categorizes applications and domains so teams see productive focus time alongside non-work usage.',
   },
   {
-    title: 'Policy-Controlled Screenshots',
-    description:
-      'Periodic captures available exclusively for Level 2 roles and automatically purged after 7 days.',
-  },
-  {
     title: 'Admin Controls & Audit Logs',
     description:
       'Custom roles, monitoring levels, retention policies, and an immutable audit trail of admin actions.',
@@ -58,15 +53,15 @@ export const LANDING_STEPS = [
 export const LANDING_FAQS = [
   {
     q: 'What is tracked?',
-    a: 'Depending on the assigned monitoring level, the agent records clock-in/clock-out attendance, active vs idle duration, foreground application names and window titles, root browser domains, system power/lock events, and—for Level 2 only—periodic screenshots.',
+    a: 'Depending on the assigned monitoring level, the agent records clock-in/clock-out attendance, active vs idle duration, foreground application names and window titles, root browser domains, and system power/lock events.',
   },
   {
     q: 'Who can see the data?',
-    a: 'All records are strictly scoped to your organisation. Admins, managers, and HR roles can view organisation-wide attendance and activity, while screenshot access is restricted to admins and managers.',
+    a: 'All records are strictly scoped to your organisation. Admins, managers, and HR roles can view organisation-wide attendance, activity, and reports.',
   },
   {
     q: 'How long is data kept?',
-    a: 'Captured screenshots are automatically deleted after 7 days. Activity, browser, and system event logs follow the retention lifecycle configured by your organisation admin.',
+    a: 'Activity, browser, and system event logs follow the retention lifecycle configured by your organisation admin.',
   },
   {
     q: 'Does it log keystrokes?',

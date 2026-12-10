@@ -7,6 +7,7 @@ interface PageHeaderProps {
   description?: string;
   badge?: React.ReactNode;
   rightSlot?: React.ReactNode;
+  actions?: React.ReactNode;
 }
 
 export const PageHeader: React.FC<PageHeaderProps> = ({
@@ -16,7 +17,10 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   description,
   badge,
   rightSlot,
-}) => (
+  actions,
+}) => {
+  const resolvedRightSlot = rightSlot ?? actions;
+  return (
   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-4">
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-3">
@@ -32,6 +36,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       </div>
       {description && <p className="text-xs sm:text-sm text-slate-400 mt-1">{description}</p>}
     </div>
-    {rightSlot && <div className="flex items-center gap-2 shrink-0">{rightSlot}</div>}
+    {resolvedRightSlot && <div className="flex items-center gap-2 shrink-0">{resolvedRightSlot}</div>}
   </div>
-);
+  );
+};

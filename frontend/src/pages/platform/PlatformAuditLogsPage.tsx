@@ -7,6 +7,7 @@ import { FilterToolbar } from '../../components/common/FilterToolbar';
 import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 import { Dropdown } from '../../components/common/Dropdown';
 import {
+  DatePreset,
   FilterErrorBanner,
   FilterResetButton,
   TableSearchInput,
@@ -34,7 +35,7 @@ export const PlatformAuditLogsPage: React.FC = () => {
   const todayIst = getIstTodayStr();
   const [from, setFrom] = useState(todayIst);
   const [to, setTo] = useState(todayIst);
-  const [preset, setPreset] = useState<'today' | 'yesterday' | '7d' | '30d' | 'custom'>('today');
+  const [preset, setPreset] = useState<DatePreset>('today');
   const [tenant, setTenant] = useState('');
   const [action, setAction] = useState('all');
   const [search, setSearch] = useState('');

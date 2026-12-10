@@ -72,8 +72,21 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  const isProtectedPath = (path: string): boolean => {
+    if (path === '/' || path === '/login') return false;
+    return Boolean(PAGE_TITLES[path]) || path === '/platform' || path.startsWith('/platform/');
+  };
+
   useEffect(() => {
-    if (!user) return;
+    if (authLoading) return;
+    if (!user) {
+      if (isProtectedPath(currentPath)) {
+        window.history.replaceState({}, '', '/login');
+        setCurrentPath('/login');
+        setAuthTab('login');
+      }
+      return;
+    }
     const isSuperAdmin = user.role === 'super_admin';
     if (isSuperAdmin && !currentPath.startsWith('/platform')) {
       window.history.replaceState({}, '', '/platform');
@@ -82,7 +95,7 @@ const AppShell: React.FC = () => {
       window.history.replaceState({}, '', '/');
       setCurrentPath('/');
     }
-  }, [user, currentPath]);
+  }, [user, authLoading, currentPath]);
 
   useEffect(() => {
     if (user && user.role === 'super_admin') {
@@ -141,7 +154,7 @@ const AppShell: React.FC = () => {
         />
       );
     }
-    if (currentPath === '/login') {
+    if (currentPath === '/login' || isProtectedPath(currentPath)) {
       return (
         <AuthPage
           initialTab={authTab}

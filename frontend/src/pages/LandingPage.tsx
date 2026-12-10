@@ -8,7 +8,6 @@ import {
   Activity,
   AppWindow,
   TrendingUp,
-  Camera,
   ShieldCheck,
   ChevronDown,
   CheckCircle2,
@@ -31,7 +30,7 @@ interface LandingPageProps {
   onRegister: () => void;
 }
 
-const FEATURE_ICONS = [Clock, Activity, AppWindow, TrendingUp, Camera, ShieldCheck];
+const FEATURE_ICONS = [Clock, Activity, AppWindow, TrendingUp, ShieldCheck];
 
 export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -320,14 +319,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    Application titles & browser domains (no screenshots)
+                    Application titles &amp; browser domains
                   </li>
                 </ul>
               </div>
 
               <div className="p-6 rounded-2xl bg-slate-900/70 border border-brand-500/20 space-y-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-brand-400">Level 2</span>
-                <h3 className="text-lg font-bold text-white">Full Telemetry & Screenshots</h3>
+                <h3 className="text-lg font-bold text-white">Full Telemetry &amp; Insights</h3>
                 <ul className="space-y-2 text-xs text-slate-300">
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-brand-400 shrink-0" />
@@ -335,11 +334,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-brand-400 shrink-0" />
-                    Periodic policy-controlled screenshots
+                    Detailed system power &amp; session lifecycle events
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-brand-400 shrink-0" />
-                    Screenshots automatically deleted after 7 days
+                    Configurable data retention policies per organisation
                   </li>
                 </ul>
               </div>
@@ -353,7 +352,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-300">
                 <li>• Employees see their own attendance and active status directly in the desktop agent.</li>
                 <li>• No keystroke logging is performed.</li>
-                <li>• Screenshots are captured only for Level 2 roles and automatically deleted after 7 days.</li>
                 <li>• Administrative actions are recorded in the organisation&apos;s audit log, and admins control data retention.</li>
               </ul>
               <p className="text-[11px] text-slate-400 pt-2 border-t border-slate-800">
