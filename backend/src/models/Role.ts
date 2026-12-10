@@ -1,7 +1,9 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
+import { TENANT_BUILT_IN_ROLES, BuiltInTenantRole } from '../config/roles.js';
+import { DEFAULT_CUSTOM_ROLE_PERMISSIONS, sanitizeTenantPermissions } from '../config/permissions.js';
 
-export const BUILT_IN_ROLES = ['admin', 'manager', 'hr', 'bda', 'employee'] as const;
-export type BuiltInRole = (typeof BUILT_IN_ROLES)[number];
+export const BUILT_IN_ROLES = TENANT_BUILT_IN_ROLES;
+export type BuiltInRole = BuiltInTenantRole;
 export type RoleMonitoringLevel = 'level_1' | 'level_2';
 
 export interface IRole extends Document {
@@ -9,6 +11,7 @@ export interface IRole extends Document {
   name: string;
   normalizedName: string;
   monitoringLevel: RoleMonitoringLevel;
+  permissions: string[];
   createdBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -40,6 +43,14 @@ const RoleSchema = new Schema<IRole>(
       enum: ['level_1', 'level_2'],
       required: true,
       default: 'level_2',
+    },
+    permissions: {
+      type: [String],
+      default: () => [...DEFAULT_CUSTOM_ROLE_PERMISSIONS],
+      set: (vals: string[]) => {
+        const sanitized = sanitizeTenantPermissions(vals);
+        return sanitized.length > 0 ? sanitized : [...DEFAULT_CUSTOM_ROLE_PERMISSIONS];
+      },
     },
     createdBy: {
       type: Schema.Types.ObjectId,

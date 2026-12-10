@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { User, UserRole } from '../models/User.js';
+import { Organisation } from '../models/Organisation.js';
 import { Role, BUILT_IN_ROLES } from '../models/Role.js';
 import { hashPassword } from '../utils/auth.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
@@ -86,6 +87,20 @@ userRouter.post('/', requireRoles('admin', 'hr'), async (req: Request, res: Resp
 
     const { name, email, password, role, department, designation } = parsed.data;
     const orgId = req.organisationId;
+
+    const [org, currentUserCount] = await Promise.all([
+      Organisation.findById(orgId).select('limits').lean(),
+      User.countDocuments({ organisationId: orgId }),
+    ]);
+    const maxUsers = org?.limits?.maxUsers ?? 50;
+    if (currentUserCount >= maxUsers) {
+      res.status(403).json({
+        success: false,
+        message: `User limit reached (${maxUsers}). Upgrade your plan or contact your platform administrator.`,
+        errorCode: 'PLAN_LIMIT_REACHED',
+      });
+      return;
+    }
 
     const resolvedRole = await resolveAllowedRole(orgId, role);
     if (!resolvedRole) {

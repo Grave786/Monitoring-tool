@@ -18,6 +18,7 @@ import { screenshotRouter } from './routes/screenshot.routes.js';
 import { reportRouter } from './routes/report.routes.js';
 import { auditLogRouter } from './routes/auditLog.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
+import { platformRouter } from './routes/platform.routes.js';
 import { apiGlobalRateLimiter } from './middlewares/rateLimiter.js';
 
 export function createApp(): Application {
@@ -95,6 +96,7 @@ export function createApp(): Application {
   app.use('/api/v1/reports', reportRouter);
   app.use('/api/v1/audit-logs', auditLogRouter);
   app.use('/api/v1/dashboard', dashboardRouter);
+  app.use('/api/v1/platform', platformRouter);
 
   // API Root Welcome
   app.get('/api/v1', (req: Request, res: Response) => {

@@ -6,20 +6,26 @@ interface NotFoundPageProps {
   attemptedPath: string;
   isAuthenticated: boolean;
   onGoHome: () => void;
+  statusCode?: '404' | '403';
+  title?: string;
+  description?: string;
 }
 
 export const NotFoundPage: React.FC<NotFoundPageProps> = ({
   attemptedPath,
   isAuthenticated,
   onGoHome,
+  statusCode = '404',
+  title = 'Page not found',
+  description = 'The page you requested does not exist or may have been moved.',
 }) => {
   useEffect(() => {
     const previousTitle = document.title;
-    document.title = 'Page not found';
+    document.title = statusCode === '403' ? 'Access forbidden' : 'Page not found';
     return () => {
       document.title = previousTitle;
     };
-  }, []);
+  }, [statusCode]);
 
   const handleGoBack = () => {
     if (window.history.length > 1) {
@@ -56,15 +62,15 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({
         </div>
 
         <div className="text-6xl sm:text-7xl font-extrabold tracking-tight bg-gradient-to-r from-brand-400 via-indigo-400 to-purple-400 bg-clip-text text-transparent select-none">
-          404
+          {statusCode}
         </div>
 
         <div className="space-y-2">
           <h1 id="not-found-heading" className="text-xl font-bold text-white tracking-tight">
-            Page not found
+            {title}
           </h1>
           <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-            The page you requested does not exist or may have been moved.
+            {description}
           </p>
         </div>
 

@@ -9,7 +9,7 @@ import { Computer } from '../models/Computer.js';
 import { User } from '../models/User.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { verifyAccessToken } from '../utils/auth.js';
@@ -211,7 +211,7 @@ screenshotRouter.get(
   '/',
   authenticateUser,
   tenantGuard,
-  requireRoles('admin', 'manager'),
+  requirePermission('screenshots.read'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;

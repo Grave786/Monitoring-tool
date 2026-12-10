@@ -18,6 +18,12 @@ import { AuthPage } from './pages/AuthPage';
 import { LandingPage } from './pages/LandingPage';
 import { ProfilePage, ProfileTab } from './pages/ProfilePage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { PlatformShell } from './components/platform/PlatformShell';
+import { PlatformOverviewPage } from './pages/platform/PlatformOverviewPage';
+import { PlatformTenantsPage } from './pages/platform/PlatformTenantsPage';
+import { PlatformTenantDetailPage } from './pages/platform/PlatformTenantDetailPage';
+import { PlatformAdminsPage } from './pages/platform/PlatformAdminsPage';
+import { PlatformAuditLogsPage } from './pages/platform/PlatformAuditLogsPage';
 import { fetchSystemHealth } from './services/api';
 import { APP_NAME } from './constants/brand';
 
@@ -67,14 +73,21 @@ const AppShell: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (user && currentPath === '/login') {
+    if (!user) return;
+    const isSuperAdmin = user.role === 'super_admin';
+    if (isSuperAdmin && !currentPath.startsWith('/platform')) {
+      window.history.replaceState({}, '', '/platform');
+      setCurrentPath('/platform');
+    } else if (!isSuperAdmin && currentPath === '/login') {
       window.history.replaceState({}, '', '/');
       setCurrentPath('/');
     }
   }, [user, currentPath]);
 
   useEffect(() => {
-    if (user && PAGE_TITLES[currentPath]) {
+    if (user && user.role === 'super_admin') {
+      document.title = `Platform | ${APP_NAME}`;
+    } else if (user && PAGE_TITLES[currentPath]) {
       document.title = `${PAGE_TITLES[currentPath]} | ${APP_NAME}`;
     } else if (!user && currentPath === '/login') {
       document.title = `${authTab === 'register' ? 'Register' : 'Sign in'} | ${APP_NAME}`;
@@ -143,6 +156,71 @@ const AppShell: React.FC = () => {
         isAuthenticated={false}
         onGoHome={() => navigate('/')}
       />
+    );
+  }
+
+  const isSuperAdmin = user.role === 'super_admin';
+
+  if (isSuperAdmin) {
+    const renderPlatformPage = () => {
+      if (currentPath === '/platform') {
+        return <PlatformOverviewPage onNavigate={navigate} />;
+      }
+      if (currentPath === '/platform/tenants') {
+        return <PlatformTenantsPage onNavigate={navigate} />;
+      }
+      if (currentPath.startsWith('/platform/tenants/')) {
+        const tenantId = currentPath.replace('/platform/tenants/', '').split('/')[0];
+        return <PlatformTenantDetailPage tenantId={tenantId} onBack={() => navigate('/platform/tenants')} />;
+      }
+      if (currentPath === '/platform/admins') {
+        return <PlatformAdminsPage />;
+      }
+      if (currentPath === '/platform/audit-logs') {
+        return <PlatformAuditLogsPage />;
+      }
+      if (currentPath === '/platform/profile') {
+        return <ProfilePage initialTab={profileTab} onTabChange={setProfileTab} />;
+      }
+      return (
+        <NotFoundPage
+          attemptedPath={currentPath}
+          isAuthenticated={true}
+          onGoHome={() => navigate('/platform')}
+        />
+      );
+    };
+
+    return (
+      <PlatformShell currentPath={currentPath} onNavigate={navigate}>
+        {renderPlatformPage()}
+      </PlatformShell>
+    );
+  }
+
+  if (currentPath.startsWith('/platform')) {
+    return (
+      <div className="flex min-h-screen bg-[#0b0f19]">
+        <Sidebar currentPath={currentPath} onNavigate={(path) => navigate(path)} />
+        <div className="flex-1 flex flex-col min-w-0">
+          <Header
+            healthData={healthData}
+            isLoading={healthLoading}
+            currentPath={currentPath}
+            onOpenProfile={openProfile}
+          />
+          <main className="flex-1 p-8 overflow-y-auto">
+            <NotFoundPage
+              attemptedPath={currentPath}
+              isAuthenticated={true}
+              onGoHome={() => navigate('/')}
+              statusCode="403"
+              title="Access forbidden"
+              description="The platform control plane is restricted to super administrators."
+            />
+          </main>
+        </div>
+      </div>
     );
   }
 

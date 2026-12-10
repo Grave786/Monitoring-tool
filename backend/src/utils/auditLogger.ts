@@ -43,8 +43,9 @@ export async function logAuditEvent(params: AuditLogParams): Promise<void> {
     // Fall back to req user/org if not explicitly passed
     const orgId = params.organisationId || params.req?.organisationId;
     const userId = params.userId || params.req?.user?.userId;
+    const isPlatformCategory = params.category === 'platform';
 
-    if (!orgId || !mongoose.Types.ObjectId.isValid(orgId.toString())) {
+    if (!isPlatformCategory && (!orgId || !mongoose.Types.ObjectId.isValid(orgId.toString()))) {
       // Cannot log tenant audit if no org exists, record to Winston system log instead
       logger.info(`[Audit Fallback] ${params.action} (${params.category}) - ${params.description} [IP: ${ipAddress}]`);
       return;
@@ -54,7 +55,10 @@ export async function logAuditEvent(params: AuditLogParams): Promise<void> {
     const actorEmail = params.actorEmail || params.req?.user?.email || undefined;
 
     await AuditLog.create({
-      organisationId: new mongoose.Types.ObjectId(orgId.toString()),
+      organisationId:
+        orgId && mongoose.Types.ObjectId.isValid(orgId.toString())
+          ? new mongoose.Types.ObjectId(orgId.toString())
+          : null,
       userId: userId && mongoose.Types.ObjectId.isValid(userId.toString())
         ? new mongoose.Types.ObjectId(userId.toString())
         : undefined,

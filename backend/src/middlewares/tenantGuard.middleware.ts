@@ -1,8 +1,18 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
+import { isPlatformRole } from '../config/roles.js';
 import { logger } from '../utils/logger.js';
 
 export function tenantGuard(req: Request, res: Response, next: NextFunction): void {
+  if (req.user && isPlatformRole(req.user.role)) {
+    res.status(403).json({
+      success: false,
+      message: 'Use the platform portal',
+      errorCode: 'USE_PLATFORM_PORTAL',
+    });
+    return;
+  }
+
   const orgId = req.organisationId;
 
   if (!orgId || !mongoose.Types.ObjectId.isValid(orgId)) {

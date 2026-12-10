@@ -2,11 +2,11 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { env } from '../config/env.js';
-import { UserRole } from '../models/User.js';
+import { UserRole } from '../config/roles.js';
 
 export interface TokenPayload {
   userId: string;
-  organisationId: string;
+  organisationId: string | null;
   role: UserRole;
   email: string;
 }
@@ -27,8 +27,8 @@ export function verifyAccessToken(token: string): TokenPayload {
   return jwt.verify(token, env.JWT_SECRET) as TokenPayload;
 }
 
-export function verifyRefreshToken(token: string): { userId: string; organisationId: string } {
-  return jwt.verify(token, env.JWT_REFRESH_SECRET) as { userId: string; organisationId: string };
+export function verifyRefreshToken(token: string): { userId: string; organisationId: string | null } {
+  return jwt.verify(token, env.JWT_REFRESH_SECRET) as { userId: string; organisationId: string | null };
 }
 
 export async function hashPassword(plainPassword: string): Promise<string> {

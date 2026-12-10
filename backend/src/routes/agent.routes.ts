@@ -8,7 +8,8 @@ import { generateSecureDeviceToken } from '../utils/auth.js';
 import { authenticateDevice } from '../middlewares/deviceAuth.middleware.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
+import { isPlatformRole } from '../config/roles.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
@@ -60,6 +61,15 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
       return;
     }
 
+    if (targetOrg.status === 'suspended') {
+      res.status(403).json({
+        success: false,
+        message: 'Organisation is suspended. Agent pairing is disabled.',
+        errorCode: 'ORGANISATION_SUSPENDED',
+      });
+      return;
+    }
+
     // Check if machine is already registered in this organization
     let computer = await Computer.findOne({
       organisationId: targetOrg._id,
@@ -73,11 +83,30 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
     let monitoringLevel = targetOrg.settings?.defaultMonitoringLevel || 'level_1';
 
     if (assignedUserEmail) {
+      const normalizedEmail = assignedUserEmail.toLowerCase();
+      const platformUser = await User.findOne({ email: normalizedEmail, role: 'super_admin' }).select('_id role').lean();
+      if (platformUser) {
+        res.status(403).json({
+          success: false,
+          message: 'Platform super_admin accounts cannot be paired with desktop agents.',
+          errorCode: 'SUPER_ADMIN_PAIRING_FORBIDDEN',
+        });
+        return;
+      }
+
       const user = await User.findOne({
         organisationId: targetOrg._id,
-        email: assignedUserEmail.toLowerCase(),
+        email: normalizedEmail,
       });
       if (user) {
+        if (isPlatformRole(user.role)) {
+          res.status(403).json({
+            success: false,
+            message: 'Platform super_admin accounts cannot be paired with desktop agents.',
+            errorCode: 'SUPER_ADMIN_PAIRING_FORBIDDEN',
+          });
+          return;
+        }
         assignedUserId = user._id;
         assignedUserName = user.name;
         assignedUserEmailResolved = user.email;
@@ -99,6 +128,17 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
     }
 
     if (!computer) {
+      const maxDevices = targetOrg.limits?.maxDevices ?? 50;
+      const currentDeviceCount = await Computer.countDocuments({ organisationId: targetOrg._id });
+      if (currentDeviceCount >= maxDevices) {
+        res.status(403).json({
+          success: false,
+          message: `Device limit reached (${maxDevices}). Upgrade your plan or contact your platform administrator.`,
+          errorCode: 'PLAN_LIMIT_REACHED',
+        });
+        return;
+      }
+
       const deviceToken = generateSecureDeviceToken();
       computer = await Computer.create({
         organisationId: targetOrg._id,
@@ -308,7 +348,7 @@ agentRouter.patch(
   '/devices/:id/policy',
   authenticateUser,
   tenantGuard,
-  requireRoles('admin'),
+  requirePermission('devices.write'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const { monitoringLevel, assignedUserId } = req.body;

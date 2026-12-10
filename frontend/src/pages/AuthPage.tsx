@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { fetchAuthConfig } from '../services/api';
 import { APP_NAME } from '../constants/brand';
 import { LANDING_COMPANY_NAME, SHOW_REGISTER } from '../constants/landing';
 import {
@@ -184,16 +185,28 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const regConfirmRef = useRef<HTMLInputElement>(null);
 
   const errorBannerId = useId();
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const canRegister = SHOW_REGISTER && registrationOpen;
 
   useEffect(() => {
-    const nextTab = SHOW_REGISTER ? initialTab : 'login';
+    let active = true;
+    fetchAuthConfig().then((cfg) => {
+      if (active) setRegistrationOpen(cfg.registrationOpen);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const nextTab = canRegister ? initialTab : 'login';
     setTab(nextTab);
     setError(null);
     setConflict409(false);
-  }, [initialTab]);
+  }, [initialTab, canRegister]);
 
   const switchTab = (next: 'login' | 'register') => {
-    if (next === 'register' && !SHOW_REGISTER) return;
+    if (next === 'register' && !canRegister) return;
     setTab(next);
     setError(null);
     setConflict409(false);
@@ -469,7 +482,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
 
             {/* Segmented Mode Switcher */}
-            {SHOW_REGISTER && (
+            {canRegister && (
               <div
                 role="tablist"
                 aria-label="Authentication mode"
@@ -631,11 +644,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <span>{loading ? 'Signing in...' : 'Sign in'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
+
+                {!canRegister && (
+                  <p className="text-center text-xs text-slate-400 pt-1">
+                    Need an account? Contact your administrator.
+                  </p>
+                )}
               </form>
             )}
 
             {/* REGISTER 2-STEP WIZARD */}
-            {SHOW_REGISTER && tab === 'register' && (
+            {canRegister && tab === 'register' && (
               <form
                 onSubmit={handleRegister}
                 className="space-y-4 transition-opacity duration-200 motion-reduce:transition-none"

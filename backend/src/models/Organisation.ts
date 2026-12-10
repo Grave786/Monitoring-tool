@@ -9,11 +9,17 @@ export interface IOrganisationSettings {
   shiftEnd: string;    // 24-hour HH:mm IST, e.g. "19:00"
   lateAfter: string;   // 24-hour HH:mm IST, e.g. "10:10"
   earlyBefore: string; // 24-hour HH:mm IST, e.g. "18:55"
+  managerScope?: 'team' | 'all';
   workHours: {
     startTime: string; // e.g. "09:00"
     endTime: string;   // e.g. "18:00"
     timezone: string;  // e.g. "UTC"
   };
+}
+
+export interface IOrganisationLimits {
+  maxUsers: number;
+  maxDevices: number;
 }
 
 export interface IOrganisation extends Document {
@@ -22,6 +28,7 @@ export interface IOrganisation extends Document {
   domain?: string;
   plan: 'starter' | 'business' | 'enterprise';
   status: 'active' | 'suspended' | 'trial';
+  limits: IOrganisationLimits;
   settings: IOrganisationSettings;
   createdAt: Date;
   updatedAt: Date;
@@ -59,6 +66,18 @@ const OrganisationSchema = new Schema<IOrganisation>(
       default: 'active',
       index: true,
     },
+    limits: {
+      maxUsers: {
+        type: Number,
+        default: 50,
+        min: 1,
+      },
+      maxDevices: {
+        type: Number,
+        default: 50,
+        min: 1,
+      },
+    },
     settings: {
       defaultMonitoringLevel: {
         type: String,
@@ -92,6 +111,11 @@ const OrganisationSchema = new Schema<IOrganisation>(
       earlyBefore: {
         type: String,
         default: '18:55',
+      },
+      managerScope: {
+        type: String,
+        enum: ['team', 'all'],
+        default: 'team',
       },
       workHours: {
         startTime: { type: String, default: '09:00' },

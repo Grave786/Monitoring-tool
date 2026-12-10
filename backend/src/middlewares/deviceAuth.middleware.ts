@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { Computer } from '../models/Computer.js';
+import { Organisation } from '../models/Organisation.js';
 import { logger } from '../utils/logger.js';
 
 export async function authenticateDevice(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -43,6 +44,16 @@ export async function authenticateDevice(req: Request, res: Response, next: Next
         success: false,
         message: 'Device organisation mismatch detected.',
         errorCode: 'ORGANISATION_MISMATCH',
+      });
+      return;
+    }
+
+    const org = await Organisation.findById(computer.organisationId).select('status').lean();
+    if (!org || org.status === 'suspended') {
+      res.status(403).json({
+        success: false,
+        message: 'Organisation is suspended or unavailable.',
+        errorCode: 'ORGANISATION_SUSPENDED',
       });
       return;
     }

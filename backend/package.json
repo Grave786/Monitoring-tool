@@ -8,6 +8,8 @@
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "seed": "tsx src/scripts/seed.ts",
+    "create-superadmin": "tsx src/scripts/create-superadmin.ts",
+    "migrate:normalize": "tsx src/scripts/normalize-imported-data.ts",
     "clean": "rimraf dist"
   },
   "dependencies": {

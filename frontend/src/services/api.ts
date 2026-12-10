@@ -32,10 +32,12 @@ export interface User {
   _id?: string;
   name: string;
   email: string;
-  role: 'admin' | 'manager' | 'hr' | 'bda' | 'employee' | (string & {});
+  role: 'super_admin' | 'admin' | 'manager' | 'hr' | 'bda' | 'employee' | (string & {});
   department?: string;
   designation?: string;
   status: 'active' | 'inactive' | 'suspended';
+  mustChangePassword?: boolean;
+  permissions?: string[];
   createdAt?: string;
 }
 
@@ -71,7 +73,24 @@ export interface Organisation {
   domain?: string;
   plan: 'starter' | 'business' | 'enterprise';
   status: 'active' | 'suspended' | 'trial';
+  limits?: {
+    maxUsers: number;
+    maxDevices: number;
+  };
   settings: OrganisationSettings;
+}
+
+export async function fetchAuthConfig(): Promise<{ registrationOpen: boolean }> {
+  try {
+    const response = await fetch(apiUrl('/api/v1/auth/config'));
+    const data = await response.json();
+    if (response.ok && data?.success) {
+      return { registrationOpen: Boolean(data.data?.registrationOpen) };
+    }
+  } catch {
+    // Default to closed if unreachable
+  }
+  return { registrationOpen: false };
 }
 
 export interface ComputerDevice {
@@ -202,6 +221,7 @@ export async function fetchDashboardSummary(filters?: {
   return data.data;
 }
 
+
 export async function fetchSystemHealth(): Promise<HealthResponse> {
   const response = await fetch(apiUrl('/api/v1/health'));
   if (!response.ok) {
@@ -223,6 +243,7 @@ export async function loginUser(payload: { email: string; password: string; orga
   return data.data;
 }
 
+
 export async function registerOrganisation(payload: {
   organisationName: string;
   organisationSlug: string;
@@ -243,6 +264,7 @@ export async function registerOrganisation(payload: {
   return data.data;
 }
 
+
 export async function fetchCurrentUser() {
   const response = await fetch(apiUrl('/api/v1/auth/me'), {
     headers: getAuthHeaders(),
@@ -253,6 +275,7 @@ export async function fetchCurrentUser() {
   const data = await response.json();
   return data.data;
 }
+
 
 export async function updateMyProfile(payload: {
   name?: string;
@@ -270,6 +293,7 @@ export async function updateMyProfile(payload: {
   }
   return data.data;
 }
+
 
 export async function changeMyPassword(payload: {
   currentPassword: string;
@@ -297,6 +321,7 @@ export async function fetchOrganisation() {
   return data.data;
 }
 
+
 export async function updateOrganisationSettings(settings: Partial<OrganisationSettings>, name?: string) {
   const response = await fetch(apiUrl('/api/v1/organisations/current'), {
     method: 'PATCH',
@@ -310,6 +335,7 @@ export async function updateOrganisationSettings(settings: Partial<OrganisationS
   return data.data;
 }
 
+
 export async function fetchTenantStats() {
   const response = await fetch(apiUrl('/api/v1/organisations/stats'), {
     headers: getAuthHeaders(),
@@ -320,6 +346,7 @@ export async function fetchTenantStats() {
   }
   return data.data;
 }
+
 
 export async function fetchUsersList(filters?: { role?: string; department?: string; search?: string }) {
   const params = new URLSearchParams();
@@ -336,6 +363,7 @@ export async function fetchUsersList(filters?: { role?: string; department?: str
   }
   return data.data;
 }
+
 
 export async function createTenantUser(payload: {
   name: string;
@@ -356,6 +384,7 @@ export async function createTenantUser(payload: {
   }
   return data.data;
 }
+
 
 export async function updateTenantUser(
   userId: string,
@@ -379,6 +408,7 @@ export async function updateTenantUser(
   return data.data;
 }
 
+
 export async function fetchRoles(): Promise<CustomRole[]> {
   const response = await fetch(apiUrl('/api/v1/roles'), {
     headers: getAuthHeaders(),
@@ -389,6 +419,7 @@ export async function fetchRoles(): Promise<CustomRole[]> {
   }
   return data.data;
 }
+
 
 export async function createCustomRole(payload: {
   name: string;
@@ -406,6 +437,7 @@ export async function createCustomRole(payload: {
   return data.data;
 }
 
+
 export async function fetchRegisteredDevices(): Promise<ComputerDevice[]> {
   const response = await fetch(apiUrl('/api/v1/agents/devices'), {
     headers: getAuthHeaders(),
@@ -416,6 +448,7 @@ export async function fetchRegisteredDevices(): Promise<ComputerDevice[]> {
   }
   return data.data;
 }
+
 
 export async function updateDevicePolicy(deviceId: string, payload: { monitoringLevel?: string; assignedUserId?: string }) {
   const response = await fetch(apiUrl(`/api/v1/agents/devices/${deviceId}/policy`), {
@@ -429,6 +462,7 @@ export async function updateDevicePolicy(deviceId: string, payload: { monitoring
   }
   return data.data;
 }
+
 
 export interface AttendanceAttendee {
   id: string;
@@ -494,6 +528,7 @@ export async function fetchTodayAttendance(filters?: {
   }
   return data.data;
 }
+
 
 export interface MonthlyAttendanceSummaryRow {
   userId: string;
@@ -653,6 +688,7 @@ export async function fetchMonthlyAttendanceReport(filters: {
   return data.data;
 }
 
+
 export async function fetchTimesheets(filters?: { startDate?: string; endDate?: string; userId?: string }) {
   const params = new URLSearchParams();
   if (filters?.startDate) params.set('startDate', filters.startDate);
@@ -668,6 +704,7 @@ export async function fetchTimesheets(filters?: { startDate?: string; endDate?: 
   }
   return data.data;
 }
+
 
 export interface SystemEventItem {
   _id: string;
@@ -750,6 +787,7 @@ export async function fetchSystemEvents(filters?: {
   return data.data;
 }
 
+
 export async function fetchSystemEventStats(filters?: {
   from?: string;
   to?: string;
@@ -774,6 +812,7 @@ export async function fetchSystemEventStats(filters?: {
   }
   return data.data;
 }
+
 
 export interface TopApplicationItem {
   processName: string;
@@ -865,6 +904,7 @@ export async function fetchTodayAppActivity(
   return data.data;
 }
 
+
 export async function fetchAppActivityTimeline(filters?: {
   from?: string;
   to?: string;
@@ -896,6 +936,7 @@ export async function fetchAppActivityTimeline(filters?: {
   }
   return data.data;
 }
+
 
 // Phase 9: Browser Activity Tracking Types & APIs
 export interface BrowserDomainItem {
@@ -981,6 +1022,7 @@ export async function fetchTodayBrowserActivity(
   return data.data;
 }
 
+
 export async function fetchBrowserActivityTimeline(filters?: {
   from?: string;
   to?: string;
@@ -1010,6 +1052,7 @@ export async function fetchBrowserActivityTimeline(filters?: {
   }
   return data.data;
 }
+
 
 // Phase 10: Screenshot Types & APIs (REQ-009, REQ-010, REQ-034)
 export interface ScreenshotItem {
@@ -1210,6 +1253,7 @@ export async function fetchReportSummary(filters?: {
   }
   return data.data;
 }
+
 
 export async function fetchEmployeeReports(filters?: {
   from?: string;
@@ -1437,6 +1481,7 @@ export async function fetchRetentionStatus(): Promise<RetentionStatus> {
   return data.data;
 }
 
+
 export async function triggerRetentionPurge(): Promise<PurgeResult> {
   const response = await fetch(apiUrl('/api/v1/organisations/current/retention/run'), {
     method: 'POST',
@@ -1453,3 +1498,306 @@ export async function triggerRetentionPurge(): Promise<PurgeResult> {
 
 
 
+
+
+// --------------------------------------------------------------------------
+// Platform Super Admin APIs (/api/v1/platform/*)
+// --------------------------------------------------------------------------
+
+export interface PlatformOverviewResponse {
+  totals: {
+    tenants: number;
+    activeTenants: number;
+    suspendedTenants: number;
+    trialTenants: number;
+    newTenantsLast30Days: number;
+    totalUsers: number;
+    activeEmployees: number;
+    pairedDevices: number;
+    devicesOnlineLast5m: number;
+  };
+  recentTenants: {
+    id: string;
+    name: string;
+    slug: string;
+    plan: 'starter' | 'business' | 'enterprise';
+    status: 'active' | 'suspended' | 'trial';
+    limits: { maxUsers: number; maxDevices: number };
+    counts: { users: number; devices: number };
+    createdAt: string;
+  }[];
+  tenantsNearLimits: {
+    id: string;
+    name: string;
+    slug: string;
+    plan: 'starter' | 'business' | 'enterprise';
+    status: 'active' | 'suspended' | 'trial';
+    limits: { maxUsers: number; maxDevices: number };
+    counts: { users: number; devices: number };
+    createdAt: string;
+  }[];
+}
+
+export interface PlatformTenantRow {
+  id: string;
+  name: string;
+  slug: string;
+  domain: string;
+  plan: 'starter' | 'business' | 'enterprise';
+  status: 'active' | 'suspended' | 'trial';
+  limits: { maxUsers: number; maxDevices: number };
+  counts: { users: number; devices: number };
+  createdAt: string;
+  lastAdminLoginAt: string | null;
+}
+
+export interface PlatformTenantDetail extends PlatformTenantRow {
+  counts: { users: number; devices: number; activeAdmins: number };
+  updatedAt: string;
+  recentAudit: {
+    id: string;
+    actorName: string;
+    actorEmail?: string;
+    action: string;
+    category: string;
+    severity: string;
+    description: string;
+    createdAt: string;
+  }[];
+}
+
+export interface PlatformAdminUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: 'active' | 'inactive' | 'suspended';
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface PlatformAuditLogRow {
+  id: string;
+  tenant: { id: string; name: string; slug: string } | null;
+  actorName: string;
+  actorEmail: string;
+  action: string;
+  category: string;
+  severity: 'info' | 'warning' | 'critical';
+  resourceType: string;
+  resourceId: string;
+  description: string;
+  createdAt: string;
+}
+
+export async function fetchPlatformOverview(): Promise<PlatformOverviewResponse> {
+  const response = await fetch(apiUrl('/api/v1/platform/overview'), { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to load platform overview');
+  }
+  return data.data;
+}
+
+export async function fetchPlatformTenants(params?: {
+  search?: string;
+  status?: string;
+  plan?: string;
+  page?: number;
+  pageSize?: number;
+  sort?: string;
+  sortDir?: 'asc' | 'desc';
+}): Promise<{ data: PlatformTenantRow[]; pagination: { total: number; page: number; pageSize: number; totalPages: number } }> {
+  const qs = new URLSearchParams();
+  if (params?.search) qs.set('search', params.search);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.plan) qs.set('plan', params.plan);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+  if (params?.sort) qs.set('sort', params.sort);
+  if (params?.sortDir) qs.set('sortDir', params.sortDir);
+
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants?${qs.toString()}`), { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to load tenants');
+  }
+  return { data: data.data, pagination: data.pagination };
+}
+
+export async function createPlatformTenant(payload: {
+  name: string;
+  slug: string;
+  domain?: string;
+  plan: 'starter' | 'business' | 'enterprise';
+  limits?: { maxUsers: number; maxDevices: number };
+  admin: { fullName: string; email: string };
+  tempPassword?: string;
+}): Promise<{ tenant: PlatformTenantRow; admin: PlatformAdminUser; temporaryPassword: string }> {
+  const response = await fetch(apiUrl('/api/v1/platform/tenants'), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to create tenant');
+  }
+  return data.data;
+}
+
+export async function fetchPlatformTenantDetail(id: string): Promise<PlatformTenantDetail> {
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants/${id}`), { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to load tenant details');
+  }
+  return data.data;
+}
+
+export async function updatePlatformTenant(
+  id: string,
+  payload: {
+    name?: string;
+    domain?: string;
+    plan?: 'starter' | 'business' | 'enterprise';
+    status?: 'active' | 'suspended';
+    limits?: { maxUsers?: number; maxDevices?: number };
+  }
+): Promise<PlatformTenantRow> {
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants/${id}`), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update tenant');
+  }
+  return data.data;
+}
+
+export async function fetchPlatformTenantAdmins(tenantId: string): Promise<PlatformAdminUser[]> {
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants/${tenantId}/admins`), { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to load tenant admins');
+  }
+  return data.data;
+}
+
+export async function createPlatformTenantAdmin(
+  tenantId: string,
+  payload: { fullName: string; email: string; tempPassword?: string }
+): Promise<{ admin: PlatformAdminUser; temporaryPassword: string }> {
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants/${tenantId}/admins`), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to create tenant admin');
+  }
+  return data.data;
+}
+
+export async function resetPlatformTenantAdminPassword(
+  tenantId: string,
+  userId: string
+): Promise<{ temporaryPassword: string }> {
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants/${tenantId}/admins/${userId}/reset-password`), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({}),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to reset password');
+  }
+  return data.data;
+}
+
+export async function updatePlatformTenantAdminStatus(
+  tenantId: string,
+  userId: string,
+  status: 'active' | 'inactive' | 'suspended'
+): Promise<void> {
+  const response = await fetch(apiUrl(`/api/v1/platform/tenants/${tenantId}/admins/${userId}`), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ status }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update admin status');
+  }
+}
+
+export async function fetchPlatformAdmins(): Promise<PlatformAdminUser[]> {
+  const response = await fetch(apiUrl('/api/v1/platform/admins'), { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to load platform admins');
+  }
+  return data.data;
+}
+
+export async function createPlatformAdmin(payload: {
+  fullName: string;
+  email: string;
+  tempPassword?: string;
+}): Promise<{ admin: PlatformAdminUser; temporaryPassword: string }> {
+  const response = await fetch(apiUrl('/api/v1/platform/admins'), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to create platform admin');
+  }
+  return data.data;
+}
+
+export async function updatePlatformAdminStatus(
+  userId: string,
+  status: 'active' | 'inactive' | 'suspended'
+): Promise<void> {
+  const response = await fetch(apiUrl(`/api/v1/platform/admins/${userId}`), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ status }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update platform admin status');
+  }
+}
+
+export async function fetchPlatformAuditLogs(params?: {
+  tenant?: string;
+  action?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<{ data: PlatformAuditLogRow[]; pagination: { total: number; page: number; pageSize: number; totalPages: number } }> {
+  const qs = new URLSearchParams();
+  if (params?.tenant) qs.set('tenant', params.tenant);
+  if (params?.action) qs.set('action', params.action);
+  if (params?.from) qs.set('from', params.from);
+  if (params?.to) qs.set('to', params.to);
+  if (params?.search) qs.set('search', params.search);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+
+  const response = await fetch(apiUrl(`/api/v1/platform/audit-logs?${qs.toString()}`), { headers: getAuthHeaders() });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to load platform audit logs');
+  }
+  return { data: data.data, pagination: data.pagination };
+}

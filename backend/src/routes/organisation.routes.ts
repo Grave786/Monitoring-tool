@@ -5,7 +5,7 @@ import { User } from '../models/User.js';
 import { Computer } from '../models/Computer.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { getTenantRetentionStatus, purgeExpiredTenantData } from '../services/retention.service.js';
 import { logger } from '../utils/logger.js';
@@ -71,7 +71,7 @@ const updateSettingsSchema = z.object({
 });
 
 // PATCH /api/v1/organisations/current - Admins only
-organisationRouter.patch('/current', requireRoles('admin'), async (req: Request, res: Response): Promise<void> => {
+organisationRouter.patch('/current', requirePermission('org.settings.write'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = updateSettingsSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -207,7 +207,7 @@ organisationRouter.get('/stats', async (req: Request, res: Response): Promise<vo
 // GET /api/v1/organisations/current/retention/status - Admins only
 organisationRouter.get(
   '/current/retention/status',
-  requireRoles('admin'),
+  requirePermission('org.settings.write'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const status = await getTenantRetentionStatus(req.organisationId!);
@@ -229,7 +229,7 @@ organisationRouter.get(
 // POST /api/v1/organisations/current/retention/run - Execute manual retention purge (Admin only)
 organisationRouter.post(
   '/current/retention/run',
-  requireRoles('admin'),
+  requirePermission('org.settings.write'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const result = await purgeExpiredTenantData(req.organisationId!, {

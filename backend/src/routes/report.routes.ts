@@ -7,7 +7,7 @@ import { AppActivity } from '../models/AppActivity.js';
 import { BrowserActivity } from '../models/BrowserActivity.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { parseIstDateRange, escapeRegex } from '../utils/istTime.js';
@@ -17,7 +17,7 @@ export const reportRouter = Router();
 // Apply auth and tenant guards across all report routes
 reportRouter.use(authenticateUser);
 reportRouter.use(tenantGuard);
-reportRouter.use(requireRoles('admin', 'manager', 'hr'));
+reportRouter.use(requirePermission('reports.read'));
 
 const reportFilterSchema = z.object({
   from: z.string().optional(),

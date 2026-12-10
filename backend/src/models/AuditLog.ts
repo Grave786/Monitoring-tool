@@ -14,10 +14,20 @@ export type AuditAction =
   | 'USER_DELETED'
   | 'USER_ROLE_CHANGED'
   | 'USER_STATUS_CHANGED'
+  | 'USER_PASSWORD_RESET'
   // Organisation & Policy
   | 'ORGANISATION_UPDATED'
   | 'MONITORING_POLICY_CHANGED'
   | 'POLICY_RETENTION_PURGE'
+  // Roles & RBAC
+  | 'ROLE_CREATED'
+  | 'ROLE_PERMISSIONS_CHANGED'
+  // Platform Super Admin
+  | 'PLATFORM_SUPERADMIN_CREATED'
+  | 'PLATFORM_SUPERADMIN_PASSWORD_RESET'
+  | 'PLATFORM_TENANT_CREATED'
+  | 'PLATFORM_TENANT_UPDATED'
+  | 'PLATFORM_TENANT_SUSPENDED'
   // Agent & Device
   | 'DEVICE_PAIRED'
   | 'DEVICE_POLICY_CHANGED'
@@ -39,12 +49,13 @@ export type AuditCategory =
   | 'policy'
   | 'device'
   | 'monitoring'
-  | 'security';
+  | 'security'
+  | 'platform';
 
 export type AuditSeverity = 'info' | 'warning' | 'critical';
 
 export interface IAuditLog extends Document {
-  organisationId: Types.ObjectId;
+  organisationId?: Types.ObjectId | null;
   userId?: Types.ObjectId;
   actorName: string;
   actorEmail?: string;
@@ -66,7 +77,10 @@ const AuditLogSchema = new Schema<IAuditLog>(
     organisationId: {
       type: Schema.Types.ObjectId,
       ref: 'Organisation',
-      required: true,
+      default: null,
+      required: function (this: IAuditLog) {
+        return this.category !== 'platform';
+      },
       index: true,
     },
     userId: {
@@ -93,7 +107,7 @@ const AuditLogSchema = new Schema<IAuditLog>(
     },
     category: {
       type: String,
-      enum: ['authentication', 'user_management', 'policy', 'device', 'monitoring', 'security'],
+      enum: ['authentication', 'user_management', 'policy', 'device', 'monitoring', 'security', 'platform'],
       required: true,
       index: true,
     },

@@ -1,9 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { Role, BUILT_IN_ROLES } from '../models/Role.js';
+import { isBuiltInRole } from '../config/roles.js';
+import { DEFAULT_CUSTOM_ROLE_PERMISSIONS, sanitizeTenantPermissions } from '../config/permissions.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
+import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 
 export const roleRouter = Router();
@@ -14,6 +17,7 @@ roleRouter.use(tenantGuard);
 const createRoleSchema = z.object({
   name: z.string().trim().min(2, 'Role name must be at least 2 characters').max(50, 'Role name must be 50 characters or less'),
   monitoringLevel: z.enum(['level_1', 'level_2']),
+  permissions: z.array(z.string()).optional(),
 });
 
 // GET /api/v1/roles - List custom roles for the authenticated user's organisation
@@ -39,7 +43,7 @@ roleRouter.get('/', async (req: Request, res: Response): Promise<void> => {
 });
 
 // POST /api/v1/roles - Create a custom role (Admin only)
-roleRouter.post('/', requireRoles('admin'), async (req: Request, res: Response): Promise<void> => {
+roleRouter.post('/', requirePermission('roles.write'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = createRoleSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -51,11 +55,11 @@ roleRouter.post('/', requireRoles('admin'), async (req: Request, res: Response):
       return;
     }
 
-    const { name, monitoringLevel } = parsed.data;
+    const { name, monitoringLevel, permissions: rawPermissions } = parsed.data;
     const normalizedName = name.toLowerCase();
     const orgId = req.organisationId;
 
-    if ((BUILT_IN_ROLES as readonly string[]).includes(normalizedName)) {
+    if (isBuiltInRole(normalizedName) || (BUILT_IN_ROLES as readonly string[]).includes(normalizedName)) {
       res.status(400).json({
         success: false,
         message: `Role name '${name}' conflicts with a built-in role.`,
@@ -74,12 +78,28 @@ roleRouter.post('/', requireRoles('admin'), async (req: Request, res: Response):
       return;
     }
 
+    const sanitizedPermissions = sanitizeTenantPermissions(rawPermissions);
+    const effectivePermissions =
+      sanitizedPermissions.length > 0 ? sanitizedPermissions : [...DEFAULT_CUSTOM_ROLE_PERMISSIONS];
+
     const role = await Role.create({
       organisationId: orgId,
       name,
       normalizedName,
       monitoringLevel,
+      permissions: effectivePermissions,
       createdBy: req.user?.userId,
+    });
+
+    void logAuditEvent({
+      req,
+      action: 'ROLE_CREATED',
+      category: 'user_management',
+      severity: 'info',
+      resourceType: 'Role',
+      resourceId: role._id.toString(),
+      description: `Created custom role '${role.name}' (${role.monitoringLevel})`,
+      details: { roleName: role.name, monitoringLevel: role.monitoringLevel, permissions: role.permissions },
     });
 
     res.status(201).json({

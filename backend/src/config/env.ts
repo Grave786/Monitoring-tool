@@ -26,6 +26,10 @@ const envSchema = z.object({
   DO_SPACES_BUCKET: z.string().default('workforceiq-screenshots-demo'),
   AWS_ACCESSKEYID: z.string().default(''),
   AWS_SECRETACCESSKEY: z.string().default(''),
+  ALLOW_PUBLIC_REGISTRATION: z
+    .string()
+    .optional()
+    .transform((val) => (val || '').trim().toLowerCase() === 'true'),
 });
 
 const parsed = envSchema.safeParse(process.env);

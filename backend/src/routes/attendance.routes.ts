@@ -8,7 +8,7 @@ import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstDateString, getIstHoursAndMinutes, parseIstDateRange } from '../utils/istTime.js';
@@ -387,7 +387,7 @@ attendanceRouter.get(
   '/monthly-report',
   authenticateUser,
   tenantGuard,
-  requireRoles('admin', 'hr', 'manager'),
+  requirePermission('attendance.export'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = new mongoose.Types.ObjectId(req.organisationId!);

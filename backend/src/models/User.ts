@@ -1,17 +1,21 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { BuiltInUserRole, PLATFORM_ROLE, UserRole } from '../config/roles.js';
 
-export type BuiltInUserRole = 'admin' | 'manager' | 'hr' | 'bda' | 'employee';
-export type UserRole = BuiltInUserRole | (string & {});
+export type { BuiltInUserRole, UserRole };
 
 export interface IUser extends Document {
-  organisationId: Types.ObjectId;
+  organisationId: Types.ObjectId | null;
   name: string;
   email: string;
   passwordHash: string;
   role: UserRole;
   department?: string;
   designation?: string;
+  managerId?: Types.ObjectId;
+  createdBy?: Types.ObjectId;
+  mustChangePassword?: boolean;
+  passwordChangedAt?: Date;
   status: 'active' | 'inactive' | 'suspended';
   lastLoginAt?: Date;
   comparePassword(candidatePassword: string): Promise<boolean>;
@@ -24,7 +28,22 @@ const UserSchema = new Schema<IUser>(
     organisationId: {
       type: Schema.Types.ObjectId,
       ref: 'Organisation',
-      required: true,
+      default: null,
+      required: [
+        function (this: IUser) {
+          return this.role !== PLATFORM_ROLE;
+        },
+        'organisationId is required for non-platform users.',
+      ],
+      validate: {
+        validator: function (this: IUser, val: Types.ObjectId | null | undefined) {
+          if (this.role === PLATFORM_ROLE) {
+            return val === null || val === undefined;
+          }
+          return val !== null && val !== undefined;
+        },
+        message: 'super_admin must have null organisationId; tenant users must have an organisationId.',
+      },
       index: true,
     },
     name: {
@@ -59,6 +78,22 @@ const UserSchema = new Schema<IUser>(
       type: String,
       trim: true,
       maxlength: 80,
+    },
+    managerId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      index: true,
+    },
+    createdBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
+    passwordChangedAt: {
+      type: Date,
     },
     status: {
       type: String,

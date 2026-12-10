@@ -6,7 +6,11 @@ import { hashPassword, generateTokenPair, verifyRefreshToken, verifyAccessToken 
 import { Computer } from '../models/Computer.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
 import { authRateLimiter, createRateLimiter } from '../middlewares/rateLimiter.js';
+import { env } from '../config/env.js';
+import { isPlatformRole } from '../config/roles.js';
+import { resolveEffectivePermissions } from '../config/permissions.js';
 import { logAuditEvent, extractClientIp } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 
@@ -21,9 +25,28 @@ const registerOrgSchema = z.object({
   plan: z.enum(['starter', 'business', 'enterprise']).default('starter'),
 });
 
+// GET /config - Public registration availability
+authRouter.get('/config', (_req: Request, res: Response): void => {
+  res.json({
+    success: true,
+    data: {
+      registrationOpen: env.ALLOW_PUBLIC_REGISTRATION,
+    },
+  });
+});
+
 // POST /register-org
 authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
+    if (!env.ALLOW_PUBLIC_REGISTRATION) {
+      res.status(403).json({
+        success: false,
+        message: 'Registration is closed. Contact your platform administrator.',
+        errorCode: 'REGISTRATION_CLOSED',
+      });
+      return;
+    }
+
     const parsed = registerOrgSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -234,6 +257,55 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       return;
     }
 
+    // Platform super_admin login (no organisationId)
+    if (isPlatformRole(user.role)) {
+      user.lastLoginAt = new Date();
+      await user.save();
+
+      const tokens = generateTokenPair({
+        userId: user._id.toString(),
+        organisationId: null,
+        role: user.role,
+        email: user.email,
+      });
+
+      const permissions = resolveEffectivePermissions(user.role);
+
+      logAuditEvent({
+        userId: user._id,
+        actorName: user.name,
+        actorEmail: user.email,
+        action: 'AUTH_LOGIN_SUCCESS',
+        category: 'platform',
+        severity: 'info',
+        resourceType: 'User',
+        resourceId: user._id.toString(),
+        description: `Platform super_admin authentication for ${user.email}`,
+        req,
+      });
+
+      res.json({
+        success: true,
+        message: 'Login successful.',
+        data: {
+          tokens,
+          user: {
+            id: user._id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            department: user.department,
+            designation: user.designation,
+            mustChangePassword: Boolean(user.mustChangePassword),
+            permissions,
+          },
+          organisation: null,
+          permissions,
+        },
+      });
+      return;
+    }
+
     // Fetch user's organisation
     const organisation = await Organisation.findById(user.organisationId);
     if (!organisation || organisation.status !== 'active') {
@@ -256,6 +328,9 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       role: user.role,
       email: user.email,
     });
+
+    const managerScope = organisation.settings?.managerScope === 'all' ? 'all' : 'team';
+    const permissions = resolveEffectivePermissions(user.role, undefined, managerScope);
 
     logAuditEvent({
       organisationId: user.organisationId,
@@ -430,6 +505,31 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
       return;
     }
 
+    if (isPlatformRole(user.role)) {
+      const permissions = resolveEffectivePermissions(user.role);
+      res.json({
+        success: true,
+        data: {
+          user: {
+            id: user._id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            department: user.department,
+            designation: user.designation,
+            status: user.status,
+            mustChangePassword: Boolean(user.mustChangePassword),
+            permissions,
+            createdAt: user.createdAt,
+          },
+          organisation: null,
+          role: user.role,
+          permissions,
+        },
+      });
+      return;
+    }
+
     const organisation = await Organisation.findById(user.organisationId);
     if (!organisation) {
       res.status(404).json({
@@ -439,6 +539,8 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
       });
       return;
     }
+
+    const permissions = await resolveRequestPermissions(req);
 
     res.json({
       success: true,
@@ -451,6 +553,8 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
           department: user.department,
           designation: user.designation,
           status: user.status,
+          mustChangePassword: Boolean(user.mustChangePassword),
+          permissions,
           createdAt: user.createdAt,
         },
         organisation: {
@@ -461,6 +565,8 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
           settings: organisation.settings,
           status: organisation.status,
         },
+        role: user.role,
+        permissions,
       },
     });
   } catch (error) {
@@ -626,6 +732,8 @@ authRouter.post(
       }
 
       user.passwordHash = await hashPassword(newPassword);
+      user.passwordChangedAt = new Date();
+      user.mustChangePassword = false;
       await user.save();
 
       logAuditEvent({
@@ -683,7 +791,7 @@ authRouter.post('/refresh', async (req: Request, res: Response): Promise<void> =
 
     const tokens = generateTokenPair({
       userId: user._id.toString(),
-      organisationId: user.organisationId.toString(),
+      organisationId: user.organisationId ? user.organisationId.toString() : null,
       role: user.role,
       email: user.email,
     });

@@ -15,6 +15,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { APP_NAME } from '../constants/brand';
+import { fetchAuthConfig } from '../services/api';
 import {
   SHOW_REGISTER,
   LANDING_TAGLINE,
@@ -35,9 +36,18 @@ const FEATURE_ICONS = [Clock, Activity, AppWindow, TrendingUp, Camera, ShieldChe
 export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const canRegister = SHOW_REGISTER && registrationOpen;
 
   useEffect(() => {
     document.title = `${APP_NAME} | Workforce Monitoring`;
+    let active = true;
+    fetchAuthConfig().then((cfg) => {
+      if (active) setRegistrationOpen(cfg.registrationOpen);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const scrollToSection = (id: string) => {
@@ -88,7 +98,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }
           </nav>
 
           <div className="hidden md:flex items-center gap-2.5">
-            {SHOW_REGISTER && (
+            {canRegister && (
               <button
                 type="button"
                 onClick={onRegister}
@@ -141,7 +151,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }
               >
                 Sign in
               </button>
-              {SHOW_REGISTER && (
+              {canRegister && (
                 <button
                   type="button"
                   onClick={onRegister}
@@ -176,7 +186,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn, onRegister }
                   Sign in to dashboard
                   <ArrowRight className="w-4 h-4" />
                 </button>
-                {SHOW_REGISTER && (
+                {canRegister && (
                   <button
                     type="button"
                     onClick={onRegister}
