@@ -23,6 +23,12 @@ import {
   AuditLogItem,
 } from '../services/api';
 import { Dropdown } from '../components/common/Dropdown';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+} from '../components/common/DataViewModal';
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   AUTH_LOGIN_SUCCESS: 'App Login',
@@ -40,6 +46,7 @@ export const AuditLogsPage: React.FC = () => {
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [page, setPage] = useState<number>(1);
+  const [viewingLog, setViewingLog] = useState<any | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [inspectItem, setInspectItem] = useState<AuditLogItem | null>(null);
 
@@ -362,7 +369,15 @@ export const AuditLogsPage: React.FC = () => {
                 </tr>
               ) : (
                 auditData.data.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-800/30 transition-colors">
+                  <tr
+                    key={log.id}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      if (!isInteractiveRowClick(e)) setViewingLog(log);
+                    }}
+                    onKeyDown={(e) => handleRowKeyDown(e, () => setViewingLog(log))}
+                    className="hover:bg-slate-800/30 transition-colors cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                  >
                     {/* Timestamp */}
                     <td className="py-3.5 px-5 font-mono text-[11px] text-slate-400 shrink-0">
                       <div>{new Date(log.createdAt).toLocaleDateString()}</div>
@@ -538,6 +553,33 @@ export const AuditLogsPage: React.FC = () => {
           </div>
         </div>
       )}
+      <DataViewModal
+        isOpen={Boolean(viewingLog)}
+        onClose={() => setViewingLog(null)}
+        title={viewingLog?.action || 'Audit Log Details'}
+        subtitle={viewingLog?.actorEmail || viewingLog?.actorName}
+        sections={
+          viewingLog
+            ? [
+                {
+                  title: 'Event Summary',
+                  fields: [
+                    { label: 'Timestamp', value: formatIstDateTime(viewingLog.createdAt) },
+                    { label: 'Action', value: viewingLog.action },
+                    { label: 'Category', value: viewingLog.category },
+                    { label: 'Severity', value: <span className="uppercase">{viewingLog.severity}</span> },
+                    { label: 'Actor Name', value: viewingLog.actorName || '—' },
+                    { label: 'Actor Email', value: viewingLog.actorEmail || '—' },
+                    { label: 'Resource Type', value: viewingLog.resourceType || '—' },
+                    { label: 'Resource ID', value: viewingLog.resourceId || '—' },
+                    { label: 'IP Address', value: viewingLog.ipAddress || '—' },
+                    { label: 'Description', value: viewingLog.description || '—' },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

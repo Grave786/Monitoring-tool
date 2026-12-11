@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Dropdown } from '../components/common/Dropdown';
 import { InfiniteScrollFooter } from '../components/common/InfiniteScrollFooter';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+} from '../components/common/DataViewModal';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchUsersDirectory,
@@ -8,7 +14,6 @@ import {
   updateTenantUser,
   resetTenantUserPassword,
   fetchRoles,
-  createCustomRole,
   User,
   CustomRole,
 } from '../services/api';
@@ -18,7 +23,6 @@ import { useAuth } from '../context/AuthContext';
 import {
   Users,
   UserPlus,
-  ShieldPlus,
   Pencil,
   ShieldAlert,
   ShieldCheck,
@@ -33,8 +37,6 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
-const BUILT_IN_ROLE_NAMES = ['admin', 'manager', 'hr', 'bda', 'employee'];
-
 export const UsersManagement: React.FC = () => {
   const { user: currentUser } = useAuth();
   const perms = currentUser?.permissions || [];
@@ -42,8 +44,6 @@ export const UsersManagement: React.FC = () => {
   const canUpdateUser = perms.includes('users.update');
   const canDeleteUser = perms.includes('users.delete');
   const canResetUserPassword = currentUser?.role === 'admin' && perms.includes('users.reset_password');
-  const canCreateCustomRole = perms.includes('roles.create');
-  const showActionsColumn = canUpdateUser || canDeleteUser || canResetUserPassword;
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -57,12 +57,8 @@ export const UsersManagement: React.FC = () => {
     temporaryPassword: string;
   } | null>(null);
   const [copiedTemp, setCopiedTemp] = useState(false);
-
-  // Create Role modal state
-  const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
-  const [newRoleName, setNewRoleName] = useState('');
-  const [newRoleLevel, setNewRoleLevel] = useState<'level_1' | 'level_2'>('level_2');
-  const [roleError, setRoleError] = useState<string | null>(null);
+  const [viewingUser, setViewingUser] = useState<User | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<'reset' | 'status' | null>(null);
 
   // User form state (Add / Edit)
   const [name, setName] = useState('');
@@ -181,10 +177,15 @@ export const UsersManagement: React.FC = () => {
   const statusMutation = useMutation({
     mutationFn: ({ userId, status }: { userId: string; status: 'active' | 'inactive' }) =>
       updateTenantUser(userId, { status }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
+      setPendingConfirm(null);
+      if (updated) {
+        setViewingUser(updated);
+      }
     },
     onError: (err: any) => {
+      setPendingConfirm(null);
       window.alert(err.message || 'Failed to update user status');
     },
   });
@@ -194,6 +195,8 @@ export const UsersManagement: React.FC = () => {
       resetTenantUserPassword(userId),
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
+      setPendingConfirm(null);
+      setViewingUser(null);
       setCopiedTemp(false);
       setTempPasswordModal({
         name: variables.name,
@@ -202,21 +205,8 @@ export const UsersManagement: React.FC = () => {
       });
     },
     onError: (err: any) => {
+      setPendingConfirm(null);
       window.alert(err.message || 'Failed to reset password');
-    },
-  });
-
-  const createRoleMutation = useMutation({
-    mutationFn: createCustomRole,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['roles'] });
-      setIsRoleModalOpen(false);
-      setNewRoleName('');
-      setNewRoleLevel('level_2');
-      setRoleError(null);
-    },
-    onError: (err: any) => {
-      setRoleError(err.message || 'Failed to create role');
     },
   });
 
@@ -248,24 +238,6 @@ export const UsersManagement: React.FC = () => {
         designation: designation || undefined,
       });
     }
-  };
-
-  const handleCreateRole = (e: React.FormEvent) => {
-    e.preventDefault();
-    setRoleError(null);
-    const trimmed = newRoleName.trim();
-    if (trimmed.length < 2 || trimmed.length > 50) {
-      setRoleError('Role name must be between 2 and 50 characters.');
-      return;
-    }
-    if (BUILT_IN_ROLE_NAMES.includes(trimmed.toLowerCase())) {
-      setRoleError(`'${trimmed}' is a built-in role. Choose a different name.`);
-      return;
-    }
-    createRoleMutation.mutate({
-      name: trimmed,
-      monitoringLevel: newRoleLevel,
-    });
   };
 
   const getPolicyBadge = (userRole: string) => {
@@ -307,20 +279,6 @@ export const UsersManagement: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {canCreateCustomRole && (
-            <button
-              onClick={() => {
-                setRoleError(null);
-                setNewRoleName('');
-                setNewRoleLevel('level_2');
-                setIsRoleModalOpen(true);
-              }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
-            >
-              <ShieldPlus className="w-4 h-4 text-brand-400" />
-              Create Role
-            </button>
-          )}
           {canCreateUser && (
             <button
               onClick={openAddUserModal}
@@ -399,37 +357,49 @@ export const UsersManagement: React.FC = () => {
                 <th className="px-6 py-3.5">Department</th>
                 <th className="px-6 py-3.5">Assigned Policy</th>
                 <th className="px-6 py-3.5">Status</th>
-                {showActionsColumn && (
-                  <th className="px-6 py-3.5 text-right">Actions</th>
-                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/50">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
                     Loading tenant directory...
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-red-400">
+                  <td colSpan={6} className="px-6 py-12 text-center text-red-400">
                     {(usersError as Error)?.message || 'Failed to load users.'}
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
                     No users matching criteria.
                   </td>
                 </tr>
               ) : (
                 users.map((u: User) => {
                   const targetId = u._id || u.id || '';
-                  const isSelf = targetId === (currentUser?.id || currentUser?._id);
                   const isActiveMember = u.isActive ?? (String(u.status || '').toLowerCase() === 'active');
                   return (
-                  <tr key={targetId} className="hover:bg-slate-800/30 transition">
+                  <tr
+                    key={targetId}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      if (!isInteractiveRowClick(e)) {
+                        setPendingConfirm(null);
+                        setViewingUser(u);
+                      }
+                    }}
+                    onKeyDown={(e) =>
+                      handleRowKeyDown(e, () => {
+                        setPendingConfirm(null);
+                        setViewingUser(u);
+                      })
+                    }
+                    className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                  >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-brand-300">
@@ -473,56 +443,6 @@ export const UsersManagement: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    {showActionsColumn && (
-                      <td className="px-6 py-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {canUpdateUser && (
-                            <button
-                              onClick={() => openEditUserModal(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 text-[11px] font-medium transition"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              Edit
-                            </button>
-                          )}
-                          {canResetUserPassword && (
-                            <button
-                              onClick={() =>
-                                resetPasswordMutation.mutate({
-                                  userId: targetId,
-                                  name: u.name,
-                                  email: u.email,
-                                })
-                              }
-                              disabled={resetPasswordMutation.isPending}
-                              title="Generate temporary password"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-amber-300 hover:text-amber-200 hover:bg-slate-700 text-[11px] font-medium transition disabled:opacity-50"
-                            >
-                              <KeyRound className="w-3 h-3" />
-                              Reset
-                            </button>
-                          )}
-                          {!isSelf && canDeleteUser && (
-                            <button
-                              onClick={() =>
-                                statusMutation.mutate({
-                                  userId: targetId,
-                                  status: isActiveMember ? 'inactive' : 'active',
-                                })
-                              }
-                              disabled={statusMutation.isPending}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition disabled:opacity-50 ${
-                                isActiveMember
-                                  ? 'bg-red-500/10 text-red-300 hover:bg-red-500/20 border border-red-500/20'
-                                  : 'bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/20'
-                              }`}
-                            >
-                              {isActiveMember ? 'Deactivate' : 'Activate'}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    )}
                   </tr>
                   );
                 })
@@ -736,80 +656,156 @@ export const UsersManagement: React.FC = () => {
         </div>
       )}
 
-      {/* CREATE CUSTOM ROLE MODAL (Admin only) */}
-      {isRoleModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 relative">
-            <button
-              onClick={() => setIsRoleModalOpen(false)}
-              className="absolute right-4 top-4 text-slate-400 hover:text-white transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
+      <DataViewModal
+        isOpen={Boolean(viewingUser)}
+        onClose={() => {
+          setPendingConfirm(null);
+          setViewingUser(null);
+        }}
+        title={viewingUser?.name || 'Member Details'}
+        subtitle={viewingUser?.email}
+        sections={
+          viewingUser
+            ? [
+                {
+                  title: 'Account & Identity',
+                  fields: [
+                    { label: 'Full Name', value: viewingUser.name },
+                    { label: 'Email', value: viewingUser.email },
+                    { label: 'Employee ID', value: viewingUser.emp_id || '—' },
+                    { label: 'Role', value: <span className="capitalize">{viewingUser.role}</span> },
+                    { label: 'Department', value: viewingUser.department || '—' },
+                    { label: 'Designation', value: viewingUser.designation || '—' },
+                    { label: 'Status', value: <span className="capitalize">{viewingUser.status || 'Active'}</span> },
+                    { label: 'Source', value: viewingUser.source === 'legacy' ? 'Legacy Employee' : 'Modern User' },
+                    { label: 'Last Login', value: formatIstDateTime(viewingUser.lastLoginAt) },
+                    { label: 'Created At', value: formatIstDateTime(viewingUser.createdAt) },
+                  ],
+                },
+              ]
+            : []
+        }
+        actions={
+          viewingUser
+            ? (() => {
+                const targetId = viewingUser._id || viewingUser.id || '';
+                const isSelf = targetId === (currentUser?.id || currentUser?._id);
+                const isActiveMember =
+                  viewingUser.isActive ?? String(viewingUser.status || '').toLowerCase() === 'active';
 
-            <h3 className="text-base font-bold text-white mb-1 flex items-center gap-2">
-              <ShieldPlus className="w-5 h-5 text-brand-400" />
-              Create Custom Role
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Define a custom role with employee-level permissions and a monitoring level.
-            </p>
+                if (pendingConfirm === 'reset') {
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-amber-300">Generate temporary password?</span>
+                      <button
+                        type="button"
+                        disabled={resetPasswordMutation.isPending}
+                        onClick={() =>
+                          resetPasswordMutation.mutate({
+                            userId: targetId,
+                            name: viewingUser.name,
+                            email: viewingUser.email,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-500/30 hover:bg-amber-500/30 text-xs font-semibold transition disabled:opacity-50"
+                      >
+                        {resetPasswordMutation.isPending ? 'Resetting...' : 'Confirm Reset'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm(null)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 hover:bg-slate-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  );
+                }
 
-            {roleError && (
-              <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center gap-2 text-xs text-red-300">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{roleError}</span>
-              </div>
-            )}
+                if (pendingConfirm === 'status') {
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-slate-200">
+                        {isActiveMember ? 'Deactivate this user?' : 'Activate this user?'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={statusMutation.isPending}
+                        onClick={() =>
+                          statusMutation.mutate({
+                            userId: targetId,
+                            status: isActiveMember ? 'inactive' : 'active',
+                          })
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition disabled:opacity-50 ${
+                          isActiveMember
+                            ? 'bg-red-500/20 text-red-200 border border-red-500/30 hover:bg-red-500/30'
+                            : 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 hover:bg-emerald-500/30'
+                        }`}
+                      >
+                        {statusMutation.isPending
+                          ? 'Updating...'
+                          : isActiveMember
+                            ? 'Confirm Deactivate'
+                            : 'Confirm Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm(null)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 hover:bg-slate-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  );
+                }
 
-            <form onSubmit={handleCreateRole} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Role Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. QA Engineer"
-                  value={newRoleName}
-                  onChange={(e) => setNewRoleName(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Monitoring Level</label>
-                <Dropdown
-                  size="sm"
-                  ariaLabel="Select monitoring level"
-                  value={newRoleLevel}
-                  onChange={(val) => setNewRoleLevel(val as 'level_1' | 'level_2')}
-                  className="w-full"
-                  options={[
-                    { value: 'level_1', label: 'Level 1 — Activity Only (No Screenshots)' },
-                    { value: 'level_2', label: 'Level 2 — Full Telemetry & Screenshots' },
-                  ]}
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsRoleModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-slate-800 text-xs text-slate-300 hover:bg-slate-700 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={createRoleMutation.isPending}
-                  className="px-4 py-2 rounded-lg gradient-brand text-xs font-semibold text-white shadow-md shadow-brand-500/20 hover:opacity-95 transition disabled:opacity-50"
-                >
-                  {createRoleMutation.isPending ? 'Creating...' : 'Create Role'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+                return (
+                  <>
+                    {canUpdateUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = viewingUser;
+                          setPendingConfirm(null);
+                          setViewingUser(null);
+                          openEditUserModal(target);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 text-xs font-medium transition"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                    )}
+                    {canResetUserPassword && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm('reset')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-amber-300 hover:bg-slate-700 text-xs font-medium transition"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Reset Password
+                      </button>
+                    )}
+                    {!isSelf && canDeleteUser && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm('status')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                          isActiveMember
+                            ? 'bg-red-500/10 text-red-300 hover:bg-red-500/20 border border-red-500/20'
+                            : 'bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/20'
+                        }`}
+                      >
+                        {isActiveMember ? 'Deactivate' : 'Activate'}
+                      </button>
+                    )}
+                  </>
+                );
+              })()
+            : undefined
+        }
+      />
     </div>
   );
 };

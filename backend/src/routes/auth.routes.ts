@@ -995,9 +995,16 @@ authRouter.post(
         }
 
         superUser.passwordHash = await hashPassword(newPassword);
-        superUser.passwordChangedAt = new Date();
+        superUser.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
         superUser.mustChangePassword = false;
         await superUser.save();
+
+        const tokens = generateTokenPair({
+          userId: superUser._id.toString(),
+          organisationId: null,
+          role: superUser.role,
+          email: superUser.email,
+        });
 
         logAuditEvent({
           userId: superUser._id,
@@ -1015,6 +1022,7 @@ authRouter.post(
         res.json({
           success: true,
           message: 'Password changed successfully.',
+          data: { tokens },
         });
         return;
       }
@@ -1052,7 +1060,7 @@ authRouter.post(
           return;
         }
         const newHash = await hashPassword(newPassword);
-        const now = new Date();
+        const now = new Date(Math.floor(Date.now() / 1000) * 1000);
         await Employee.updateOne(
           { _id: employee._id },
           { $set: { password: newHash, passwordChangedAt: now } }
@@ -1061,6 +1069,13 @@ authRouter.post(
           { _id: employee._id },
           { $set: { passwordHash: newHash, passwordChangedAt: now, mustChangePassword: false } }
         );
+
+        const tokens = generateTokenPair({
+          userId: employee._id.toString(),
+          organisationId: req.organisationId,
+          role: req.user?.role || 'admin',
+          email: employee.email,
+        });
 
         logAuditEvent({
           organisationId: req.organisationId,
@@ -1079,6 +1094,7 @@ authRouter.post(
         res.json({
           success: true,
           message: 'Password changed successfully.',
+          data: { tokens },
         });
         return;
       }
@@ -1094,9 +1110,16 @@ authRouter.post(
       }
 
       user.passwordHash = await hashPassword(newPassword);
-      user.passwordChangedAt = new Date();
+      user.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
       user.mustChangePassword = false;
       await user.save();
+
+      const tokens = generateTokenPair({
+        userId: user._id.toString(),
+        organisationId: user.organisationId ? user.organisationId.toString() : null,
+        role: user.role,
+        email: user.email,
+      });
 
       logAuditEvent({
         organisationId: user.organisationId ?? undefined,
@@ -1115,6 +1138,7 @@ authRouter.post(
       res.json({
         success: true,
         message: 'Password changed successfully.',
+        data: { tokens },
       });
     } catch (error) {
       logger.error(`Error in POST /auth/change-password: ${(error as Error).message}`);

@@ -39,12 +39,19 @@ import { EmployeeSelect } from '../components/common/EmployeeSelect';
 import { Dropdown } from '../components/common/Dropdown';
 import { MonthlyExportModal } from '../components/attendance/MonthlyExportModal';
 import { useAuth } from '../context/AuthContext';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+} from '../components/common/DataViewModal';
 
 export const ReportsPage: React.FC = () => {
   const { user } = useAuth();
   const canExportMonthly = Boolean(user?.permissions?.includes('attendance.export'));
   const canExportReports = Boolean(user?.permissions?.includes('reports.export'));
   const [isMonthlyExportOpen, setIsMonthlyExportOpen] = useState(false);
+  const [viewingEmp, setViewingEmp] = useState<any | null>(null);
   const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [department, setDepartment] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -650,7 +657,15 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               ) : (
                 employeeData.data.map((emp) => (
-                  <tr key={emp.id} className="hover:bg-slate-800/30 transition-colors">
+                  <tr
+                    key={emp.id}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      if (!isInteractiveRowClick(e)) setViewingEmp(emp);
+                    }}
+                    onKeyDown={(e) => handleRowKeyDown(e, () => setViewingEmp(emp))}
+                    className="hover:bg-slate-800/30 transition-colors cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                  >
                     {/* Employee Avatar + Info */}
                     <td className="py-3.5 px-5">
                       <div className="flex items-center gap-3">
@@ -751,6 +766,34 @@ export const ReportsPage: React.FC = () => {
       <MonthlyExportModal
         isOpen={isMonthlyExportOpen}
         onClose={() => setIsMonthlyExportOpen(false)}
+      />
+      <DataViewModal
+        isOpen={Boolean(viewingEmp)}
+        onClose={() => setViewingEmp(null)}
+        title={viewingEmp?.name || 'Employee Report'}
+        subtitle={viewingEmp?.email}
+        sections={
+          viewingEmp
+            ? [
+                {
+                  title: 'Productivity Summary',
+                  fields: [
+                    { label: 'Employee', value: viewingEmp.name },
+                    { label: 'Email', value: viewingEmp.email },
+                    { label: 'Department', value: viewingEmp.department || 'General' },
+                    { label: 'Role / Designation', value: viewingEmp.designation || viewingEmp.role },
+                    { label: 'Days Present', value: viewingEmp.daysPresent },
+                    { label: 'Total Work Hours', value: `${viewingEmp.totalWorkHours}h` },
+                    { label: 'Active Hours', value: `${viewingEmp.activeHours}h` },
+                    { label: 'Idle Hours', value: `${viewingEmp.idleHours}h` },
+                    { label: 'Productivity Score', value: `${viewingEmp.productivityScore}%` },
+                    { label: 'Top Application', value: viewingEmp.topApp || '—' },
+                    { label: 'Last Active', value: formatIstDateTime(viewingEmp.lastActiveAt) },
+                  ],
+                },
+              ]
+            : []
+        }
       />
     </div>
   );

@@ -133,6 +133,14 @@ const UserSchema = new Schema<IUser>(
 // Compound index guaranteeing uniqueness of email within each organization
 UserSchema.index({ organisationId: 1, email: 1 }, { unique: true });
 
+const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$.{53}$/;
+
+UserSchema.pre('save', async function () {
+  if (this.isModified('passwordHash') && this.passwordHash && !BCRYPT_HASH_RE.test(this.passwordHash)) {
+    this.passwordHash = await bcrypt.hash(this.passwordHash, 10);
+  }
+});
+
 // Helper method to compare password
 UserSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
   return bcrypt.compare(candidatePassword, this.passwordHash);

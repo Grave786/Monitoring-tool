@@ -8,6 +8,7 @@ import { UsersManagement } from './pages/UsersManagement';
 import { RolesPage } from './pages/RolesPage';
 import { DevicesManagement } from './pages/DevicesManagement';
 import { OrganisationSettingsPage } from './pages/OrganisationSettings';
+import { MonitoringPoliciesPage } from './pages/MonitoringPolicies';
 import { AttendancePage } from './pages/AttendancePage';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { BrowserMonitoringPage } from './pages/BrowserMonitoringPage';
@@ -45,6 +46,7 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
   '/devices': 'devices.view',
   '/reports': 'reports.view',
   '/audit-logs': 'audit_logs.view',
+  '/monitoring-policies': 'settings.view',
   '/settings': 'settings.view',
 };
 
@@ -60,12 +62,13 @@ const PAGE_TITLES: Record<string, string> = {
   '/devices': 'Computers & Agents',
   '/reports': 'Reports',
   '/audit-logs': 'Audit Logs',
+  '/monitoring-policies': 'Monitoring Policies',
   '/settings': 'Organisation Settings',
   '/profile': 'My Profile',
 };
 
 const AppShell: React.FC = () => {
-  const { user, isLoading: authLoading, refreshProfile, logout } = useAuth();
+  const { user, isLoading: authLoading, refreshProfile, logout, setAuthTokens } = useAuth();
   const [forceCurrentPwd, setForceCurrentPwd] = useState('');
   const [forceNewPwd, setForceNewPwd] = useState('');
   const [forceConfirmPwd, setForceConfirmPwd] = useState('');
@@ -324,6 +327,8 @@ const AppShell: React.FC = () => {
         return <ReportsPage />;
       case '/audit-logs':
         return <AuditLogsPage />;
+      case '/monitoring-policies':
+        return <MonitoringPoliciesPage />;
       case '/settings':
         return <OrganisationSettingsPage />;
       case '/profile':
@@ -386,10 +391,13 @@ const AppShell: React.FC = () => {
                 }
                 setForcePwdSaving(true);
                 try {
-                  await changeMyPassword({
+                  const result = await changeMyPassword({
                     currentPassword: forceCurrentPwd,
                     newPassword: forceNewPwd,
                   });
+                  if (result?.tokens?.accessToken) {
+                    setAuthTokens(result.tokens);
+                  }
                   setForceCurrentPwd('');
                   setForceNewPwd('');
                   setForceConfirmPwd('');

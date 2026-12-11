@@ -22,6 +22,12 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { Dropdown } from '../components/common/Dropdown';
 import { InfiniteScrollFooter } from '../components/common/InfiniteScrollFooter';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+} from '../components/common/DataViewModal';
 
 const BUILT_IN_ROLE_NAMES = ['super_admin', 'admin', 'manager', 'hr', 'bda', 'employee'];
 
@@ -130,6 +136,7 @@ export const RolesPage: React.FC = () => {
     'attendance.view',
   ]);
   const [formError, setFormError] = useState<string | null>(null);
+  const [viewingRole, setViewingRole] = useState<CustomRole | null>(null);
 
   const {
     data,
@@ -367,7 +374,15 @@ export const RolesPage: React.FC = () => {
                   const displayName = r.name || r.role_name || 'Unnamed Role';
                   const perms = r.permissions || [];
                   return (
-                    <tr key={r._id} className="hover:bg-slate-800/30 transition">
+                    <tr
+                      key={r._id}
+                      tabIndex={0}
+                      onClick={(e) => {
+                        if (!isInteractiveRowClick(e)) setViewingRole(r);
+                      }}
+                      onKeyDown={(e) => handleRowKeyDown(e, () => setViewingRole(r))}
+                      className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                    >
                       <td className="px-6 py-4">
                         <p className="font-semibold text-slate-100">{displayName}</p>
                         <p className="text-[11px] text-slate-500 font-mono">{r.normalizedName}</p>
@@ -603,6 +618,42 @@ export const RolesPage: React.FC = () => {
           </div>
         </div>
       )}
+      <DataViewModal
+        isOpen={Boolean(viewingRole)}
+        onClose={() => setViewingRole(null)}
+        title={viewingRole?.name || viewingRole?.role_name || 'Role Details'}
+        subtitle={viewingRole?.normalizedName}
+        sections={
+          viewingRole
+            ? [
+                {
+                  title: 'Role Configuration',
+                  fields: [
+                    { label: 'Role Name', value: viewingRole.name || viewingRole.role_name || '—' },
+                    { label: 'Organisation', value: organisation?.name || 'Current Organisation' },
+                    {
+                      label: 'Monitoring Level',
+                      value: viewingRole.monitoringLevel === 'level_1' ? 'Level 1 (No Screen Captures)' : 'Level 2 (Full Monitoring)',
+                    },
+                    { label: 'Created At', value: formatIstDateTime(viewingRole.createdAt || viewingRole.created_at) },
+                  ],
+                },
+                {
+                  title: 'Assigned Permissions',
+                  fields: [
+                    {
+                      label: `Permissions (${(viewingRole.permissions || []).length})`,
+                      value:
+                        (viewingRole.permissions || []).length > 0
+                          ? (viewingRole.permissions || []).join(', ')
+                          : 'Default employee permissions',
+                    },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

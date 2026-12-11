@@ -65,7 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
       items: [
         { label: 'Computers & Agents', icon: Monitor, path: '/devices', permission: 'devices.view', isImplemented: true },
         { label: 'System & Power Monitoring', icon: Cpu, path: '/system-monitoring', permission: 'system_events.view', isImplemented: true },
-        { label: 'Monitoring Policies', icon: ShieldCheck, path: '/settings', permission: 'settings.view', isImplemented: true },
+        { label: 'Monitoring Policies', icon: ShieldCheck, path: '/monitoring-policies', permission: 'settings.view', isImplemented: true },
       ],
     },
     {

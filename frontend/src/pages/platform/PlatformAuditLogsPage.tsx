@@ -7,6 +7,12 @@ import { FilterToolbar } from '../../components/common/FilterToolbar';
 import { DateRangeFilter } from '../../components/common/DateRangeFilter';
 import { Dropdown } from '../../components/common/Dropdown';
 import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime as formatModalIstDateTime,
+} from '../../components/common/DataViewModal';
+import {
   DatePreset,
   FilterErrorBanner,
   FilterResetButton,
@@ -40,6 +46,7 @@ export const PlatformAuditLogsPage: React.FC = () => {
   const [action, setAction] = useState('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [viewingLog, setViewingLog] = useState<any | null>(null);
 
   const debouncedSearch = useDebouncedValue(search, 350);
 
@@ -183,7 +190,15 @@ export const PlatformAuditLogsPage: React.FC = () => {
                 </tr>
               ) : (
                 logs.map((l) => (
-                  <tr key={l.id} className="hover:bg-slate-800/30 transition">
+                  <tr
+                    key={l.id}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      if (!isInteractiveRowClick(e)) setViewingLog(l);
+                    }}
+                    onKeyDown={(e) => handleRowKeyDown(e, () => setViewingLog(l))}
+                    className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                  >
                     <td className="px-4 py-3 text-[11px] text-slate-400 whitespace-nowrap">
                       {formatIstDateTime(l.createdAt)}
                     </td>
@@ -229,6 +244,29 @@ export const PlatformAuditLogsPage: React.FC = () => {
           </div>
         )}
       </div>
+      <DataViewModal
+        isOpen={Boolean(viewingLog)}
+        onClose={() => setViewingLog(null)}
+        title={viewingLog?.action || 'Platform Audit Event'}
+        subtitle={viewingLog?.actorEmail || viewingLog?.actorName}
+        sections={
+          viewingLog
+            ? [
+                {
+                  title: 'Audit Details',
+                  fields: [
+                    { label: 'Timestamp', value: formatModalIstDateTime(viewingLog.createdAt) },
+                    { label: 'Tenant', value: viewingLog.tenant ? viewingLog.tenant.name : 'Platform' },
+                    { label: 'Actor Name', value: viewingLog.actorName || '—' },
+                    { label: 'Actor Email', value: viewingLog.actorEmail || '—' },
+                    { label: 'Action', value: viewingLog.action },
+                    { label: 'Description', value: viewingLog.description || '—' },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

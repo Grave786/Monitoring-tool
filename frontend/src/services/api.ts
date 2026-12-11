@@ -312,7 +312,7 @@ export async function updateMyProfile(payload: {
 export async function changeMyPassword(payload: {
   currentPassword: string;
   newPassword: string;
-}): Promise<void> {
+}): Promise<{ tokens?: { accessToken: string; refreshToken: string; expiresInSeconds?: number } }> {
   const response = await fetch(apiUrl('/api/v1/auth/change-password'), {
     method: 'POST',
     headers: getAuthHeaders(),
@@ -322,6 +322,7 @@ export async function changeMyPassword(payload: {
   if (!response.ok || !data.success) {
     throw new Error(data.message || 'Failed to change password');
   }
+  return data.data || {};
 }
 
 export async function fetchOrganisation() {
@@ -345,6 +346,35 @@ export async function updateOrganisationSettings(settings: Partial<OrganisationS
   const data = await response.json();
   if (!response.ok || !data.success) {
     throw new Error(data.message || 'Failed to update settings');
+  }
+  return data.data;
+}
+
+export async function updateOrganisationDetails(payload: {
+  name?: string;
+  domain?: string;
+}) {
+  const response = await fetch(apiUrl('/api/v1/organisations/current'), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update organisation settings');
+  }
+  return data.data;
+}
+
+export async function updateMonitoringPolicies(settings: Partial<OrganisationSettings>) {
+  const response = await fetch(apiUrl('/api/v1/organisations/current'), {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ settings }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to update monitoring policies');
   }
   return data.data;
 }
@@ -743,6 +773,9 @@ export interface MonthlyAttendanceDailyRow {
   productivityScore: number;
   isLate: boolean;
   isEarlyLogout: boolean;
+  earlyOutFormatted?: string;
+  totalDurationHHMM?: string;
+  idleHHMM?: string;
 }
 
 export interface MonthlyAttendanceLoginRow {

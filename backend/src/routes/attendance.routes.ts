@@ -401,6 +401,13 @@ function formatDurationHm(seconds: number): string {
   return `${h}h ${String(m).padStart(2, '0')}m`;
 }
 
+function formatDurationHHMM(seconds: number): string {
+  const totalMins = Math.max(0, Math.round(seconds / 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 function minutesToTime12h(totalMins: number): string {
   const mins = Math.round(totalMins);
   const h24 = Math.floor(mins / 60) % 24;
@@ -833,6 +840,9 @@ attendanceRouter.get(
               productivityScore: 0,
               isLate: false,
               isEarlyLogout: false,
+              earlyOutFormatted: '-',
+              totalDurationHHMM: '00:00',
+              idleHHMM: '00:00',
             });
             continue;
           }
@@ -876,6 +886,9 @@ attendanceRouter.get(
                 productivityScore: 0,
                 isLate: false,
                 isEarlyLogout: false,
+                earlyOutFormatted: '-',
+                totalDurationHHMM: '00:00',
+                idleHHMM: '00:00',
               });
             }
             continue;
@@ -906,6 +919,7 @@ attendanceRouter.get(
           let logoutStatus: 'Logged out' | 'Not recorded' | 'Still active' | 'Next day' = 'Not recorded';
           let clockOutIst = 'Not recorded';
           let isEarlyLogout = false;
+          let earlyOutFormatted = '-';
 
           if (isStillActiveToday) {
             logoutStatus = 'Still active';
@@ -925,6 +939,9 @@ attendanceRouter.get(
 
             const outTotalMins = outHm.hours * 60 + outHm.minutes;
             isEarlyLogout = logoutDateStr === loginDateStr && outTotalMins < earlyCutoffMins;
+            if (isEarlyLogout) {
+              earlyOutFormatted = formatDurationHHMM((earlyCutoffMins - outTotalMins) * 60);
+            }
             clockOutMinsSum += outTotalMins;
             clockOutCount++;
           } else {
@@ -1003,6 +1020,9 @@ attendanceRouter.get(
             productivityScore: prod,
             isLate,
             isEarlyLogout,
+            earlyOutFormatted,
+            totalDurationHHMM: formatDurationHHMM(spanSeconds),
+            idleHHMM: formatDurationHHMM(idleSec),
           });
         }
 
@@ -1048,28 +1068,7 @@ attendanceRouter.get(
         });
       }
 
-      const loginHistory = auditEvents.map((evt) => {
-        const source = getEventSource(evt);
-        const createdDt = new Date(evt.createdAt);
-        const eventDate = getIstDateString(createdDt);
-        const eventTime = formatIstTime12h(createdDt);
-        const event =
-          evt.action === 'AUTH_LOGOUT'
-            ? 'Logout'
-            : evt.action === 'AGENT_APP_STARTED'
-            ? 'App Started'
-            : 'Login';
-        return {
-          employeeName: evt.actorName || 'Employee',
-          employeeEmail: evt.actorEmail || '',
-          event,
-          eventDate,
-          eventTime,
-          timeIst: formatIstDateTime12h(createdDt),
-          source,
-          ipAddress: evt.ipAddress || '',
-        };
-      });
+      daily.sort((a, b) => a.date.localeCompare(b.date) || a.employeeName.localeCompare(b.employeeName));
 
       logAuditEvent({
         organisationId: orgId,
@@ -1100,7 +1099,6 @@ attendanceRouter.get(
           summary,
           daily,
           sessions,
-          loginHistory,
         },
       });
     } catch (error) {

@@ -15,6 +15,13 @@ import {
   useSharedFilters,
 } from '../components/common/FilterBar';
 import { PageHeader } from '../components/common/PageHeader';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+  formatDurationSeconds,
+} from '../components/common/DataViewModal';
 import { FilterToolbar } from '../components/common/FilterToolbar';
 import { DateRangeFilter } from '../components/common/DateRangeFilter';
 import { EmployeeSelect } from '../components/common/EmployeeSelect';
@@ -48,6 +55,7 @@ export const BrowserMonitoringPage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [copyFeedback, setCopyFeedback] = useState(false);
+  const [viewingDomain, setViewingDomain] = useState<BrowserDomainItem | null>(null);
 
   const selectedUserId = sharedFilters.userId;
   const debouncedSearch = useDebouncedValue(search, 400);
@@ -684,7 +692,15 @@ export const BrowserMonitoringPage: React.FC = () => {
                     const employeeName = item.userId?.name || 'Vishesh Sharma';
 
                     return (
-                      <tr key={item._id} className="hover:bg-slate-800/40 transition-colors">
+                      <tr
+                        key={item._id}
+                        tabIndex={0}
+                        onClick={(e) => {
+                          if (!isInteractiveRowClick(e)) setViewingDomain(item);
+                        }}
+                        onKeyDown={(e) => handleRowKeyDown(e, () => setViewingDomain(item))}
+                        className="hover:bg-slate-800/40 transition-colors cursor-pointer focus:outline-none focus:bg-slate-800/50"
+                      >
                         {/* SR. NO. */}
                         <td className="py-3 px-4 font-mono text-slate-400 text-xs">
                           {idx + 1}
@@ -795,6 +811,32 @@ export const BrowserMonitoringPage: React.FC = () => {
           </div>
         )}
       </div>
+      <DataViewModal
+        isOpen={Boolean(viewingDomain)}
+        onClose={() => setViewingDomain(null)}
+        title={viewingDomain?.domain || 'Browser Activity'}
+        subtitle={viewingDomain?.pageTitle}
+        sections={
+          viewingDomain
+            ? [
+                {
+                  title: 'Web Activity Details',
+                  fields: [
+                    { label: 'Domain', value: viewingDomain.domain },
+                    { label: 'Page Title', value: viewingDomain.pageTitle || '—' },
+                    { label: 'Browser', value: viewingDomain.browserName || '—' },
+                    { label: 'Category', value: <span className="capitalize">{viewingDomain.category}</span> },
+                    { label: 'Active Duration', value: formatDurationSeconds(viewingDomain.activeDurationSeconds) },
+                    { label: 'Visits', value: viewingDomain.visitCount ?? 1 },
+                    { label: 'Employee', value: viewingDomain.userId?.name || '—' },
+                    { label: 'Computer', value: viewingDomain.computerId?.computerName || '—' },
+                    { label: 'Last Active', value: formatIstDateTime(viewingDomain.lastActiveAt) },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

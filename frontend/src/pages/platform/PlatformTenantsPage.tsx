@@ -15,6 +15,12 @@ import { FilterToolbar } from '../../components/common/FilterToolbar';
 import { FilterErrorBanner, FilterResetButton, TableSearchInput, useDebouncedValue } from '../../components/common/FilterBar';
 import { Dropdown } from '../../components/common/Dropdown';
 import { CreateTenantModal } from '../../components/platform/CreateTenantModal';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime as formatModalIstDateTime,
+} from '../../components/common/DataViewModal';
 
 interface PlatformTenantsPageProps {
   onNavigate: (path: string) => void;
@@ -45,6 +51,7 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [viewingTenant, setViewingTenant] = useState<PlatformTenantRow | null>(null);
 
   const debouncedSearch = useDebouncedValue(search, 350);
 
@@ -228,7 +235,15 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
                 </tr>
               ) : (
                 tenants.map((t: PlatformTenantRow) => (
-                  <tr key={t.id} className="hover:bg-slate-800/30 transition">
+                  <tr
+                    key={t.id}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      if (!isInteractiveRowClick(e)) setViewingTenant(t);
+                    }}
+                    onKeyDown={(e) => handleRowKeyDown(e, () => setViewingTenant(t))}
+                    className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                  >
                     <td className="px-4 py-3">
                       <p className="font-semibold text-white">{t.org_name || t.name}</p>
                       <p className="text-[11px] text-slate-400 font-mono">
@@ -344,6 +359,31 @@ export const PlatformTenantsPage: React.FC<PlatformTenantsPageProps> = ({ onNavi
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
         onCreated={() => refetch()}
+      />
+      <DataViewModal
+        isOpen={Boolean(viewingTenant)}
+        onClose={() => setViewingTenant(null)}
+        title={viewingTenant?.org_name || viewingTenant?.name || 'Tenant Details'}
+        subtitle={viewingTenant?.org_id || viewingTenant?.slug}
+        sections={
+          viewingTenant
+            ? [
+                {
+                  title: 'Organisation Overview',
+                  fields: [
+                    { label: 'Name', value: viewingTenant.org_name || viewingTenant.name },
+                    { label: 'Code / Slug', value: viewingTenant.org_id || viewingTenant.slug },
+                    { label: 'Plan', value: <span className="uppercase">{viewingTenant.plan}</span> },
+                    { label: 'Status', value: <span className="capitalize">{viewingTenant.status}</span> },
+                    { label: 'Users', value: `${viewingTenant.counts.users} / ${viewingTenant.limits.maxUsers}` },
+                    { label: 'Devices', value: `${viewingTenant.counts.devices} / ${viewingTenant.limits.maxDevices}` },
+                    { label: 'Last Admin Login', value: formatModalIstDateTime(viewingTenant.lastAdminLoginAt) },
+                    { label: 'Created At', value: formatModalIstDateTime(viewingTenant.createdAt) },
+                  ],
+                },
+              ]
+            : []
+        }
       />
     </div>
   );

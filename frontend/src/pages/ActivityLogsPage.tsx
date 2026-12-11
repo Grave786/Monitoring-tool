@@ -17,6 +17,13 @@ import {
   useSharedFilters,
 } from '../components/common/FilterBar';
 import { PageHeader } from '../components/common/PageHeader';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+  formatDurationSeconds,
+} from '../components/common/DataViewModal';
 import { FilterToolbar } from '../components/common/FilterToolbar';
 import { DateRangeFilter } from '../components/common/DateRangeFilter';
 import { EmployeeSelect } from '../components/common/EmployeeSelect';
@@ -51,6 +58,7 @@ export const ActivityLogsPage: React.FC = () => {
   const [search, setSearch] = useState<string>('');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [copyFeedback, setCopyFeedback] = useState(false);
+  const [viewingItem, setViewingItem] = useState<AppActivityTimelineItem | null>(null);
 
   const selectedUserId = sharedFilters.userId;
   const debouncedSearch = useDebouncedValue(search, 400);
@@ -589,7 +597,15 @@ export const ActivityLogsPage: React.FC = () => {
                     const employeeName = item.userId?.name || 'Vishesh Sharma';
 
                     return (
-                      <tr key={item._id} className="hover:bg-slate-800/40 transition-colors">
+                      <tr
+                        key={item._id}
+                        tabIndex={0}
+                        onClick={(e) => {
+                          if (!isInteractiveRowClick(e)) setViewingItem(item);
+                        }}
+                        onKeyDown={(e) => handleRowKeyDown(e, () => setViewingItem(item))}
+                        className="hover:bg-slate-800/40 transition-colors cursor-pointer focus:outline-none focus:bg-slate-800/50"
+                      >
                         {/* SR. NO. */}
                         <td className="py-3 px-4 font-mono text-slate-400 text-xs">
                           {idx + 1}
@@ -697,6 +713,32 @@ export const ActivityLogsPage: React.FC = () => {
           </div>
         )}
       </div>
+      <DataViewModal
+        isOpen={Boolean(viewingItem)}
+        onClose={() => setViewingItem(null)}
+        title={viewingItem?.appName || 'Application Activity'}
+        subtitle={viewingItem?.windowTitle}
+        sections={
+          viewingItem
+            ? [
+                {
+                  title: 'Activity Details',
+                  fields: [
+                    { label: 'Application', value: viewingItem.appName },
+                    { label: 'Process Name', value: viewingItem.processName },
+                    { label: 'Window Title', value: viewingItem.windowTitle || '—' },
+                    { label: 'Category', value: <span className="capitalize">{viewingItem.category}</span> },
+                    { label: 'Productive', value: viewingItem.isProductive ? 'Yes' : 'No' },
+                    { label: 'Active Duration', value: formatDurationSeconds(viewingItem.activeDurationSeconds) },
+                    { label: 'Employee', value: viewingItem.userId?.name || '—' },
+                    { label: 'Computer', value: viewingItem.computerId?.computerName || '—' },
+                    { label: 'Last Active', value: formatIstDateTime(viewingItem.lastActiveAt) },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

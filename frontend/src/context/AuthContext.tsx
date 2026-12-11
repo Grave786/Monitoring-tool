@@ -22,6 +22,7 @@ interface AuthContextType {
   }) => Promise<void>;
   logout: () => void;
   refreshProfile: () => Promise<void>;
+  setAuthTokens: (tokens: { accessToken: string; refreshToken?: string }) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -113,6 +114,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const setAuthTokens = (tokens: { accessToken: string; refreshToken?: string }) => {
+    localStorage.setItem('workforce_access_token', tokens.accessToken);
+    if (tokens.refreshToken) {
+      localStorage.setItem('workforce_refresh_token', tokens.refreshToken);
+    }
+    setToken(tokens.accessToken);
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -124,6 +133,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         register,
         logout,
         refreshProfile,
+        setAuthTokens,
       }}
     >
       {children}

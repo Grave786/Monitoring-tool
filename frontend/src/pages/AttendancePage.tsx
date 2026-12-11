@@ -15,6 +15,13 @@ import {
   useSharedFilters,
 } from '../components/common/FilterBar';
 import { PageHeader } from '../components/common/PageHeader';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+  formatDurationSeconds,
+} from '../components/common/DataViewModal';
 import { FilterToolbar } from '../components/common/FilterToolbar';
 import { DateRangeFilter } from '../components/common/DateRangeFilter';
 import { EmployeeSelect } from '../components/common/EmployeeSelect';
@@ -144,6 +151,7 @@ export const AttendancePage: React.FC = () => {
   const { user } = useAuth();
   const canExportMonthly = Boolean(user?.permissions?.includes('attendance.export'));
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [viewingAttendance, setViewingAttendance] = useState<AttendanceAttendee | null>(null);
   const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [status, setStatus] = useState<string>('');
   const [search, setSearch] = useState<string>('');
@@ -710,7 +718,14 @@ export const AttendancePage: React.FC = () => {
                           </td>
                         </tr>
                       )}
-                      <tr className="hover:bg-slate-800/30 transition">
+                      <tr
+                        tabIndex={0}
+                        onClick={(e) => {
+                          if (!isInteractiveRowClick(e)) setViewingAttendance(att);
+                        }}
+                        onKeyDown={(e) => handleRowKeyDown(e, () => setViewingAttendance(att))}
+                        className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                      >
                         {canExportMonthly && (
                           <td className="px-2 py-3 text-center">
                             <button
@@ -1024,6 +1039,33 @@ export const AttendancePage: React.FC = () => {
       <MonthlyExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
+      />
+      <DataViewModal
+        isOpen={Boolean(viewingAttendance)}
+        onClose={() => setViewingAttendance(null)}
+        title={viewingAttendance?.user?.name || 'Attendance Session'}
+        subtitle={viewingAttendance?.user?.email}
+        sections={
+          viewingAttendance
+            ? [
+                {
+                  title: 'Session Summary',
+                  fields: [
+                    { label: 'Date (IST)', value: viewingAttendance.date ? formatIstDateLabel(viewingAttendance.date) : '—' },
+                    { label: 'Employee', value: viewingAttendance.user?.name || '—' },
+                    { label: 'Email', value: viewingAttendance.user?.email || '—' },
+                    { label: 'Status', value: <span className="capitalize">{viewingAttendance.status}</span> },
+                    { label: 'Clock In', value: formatIstDateTime(viewingAttendance.clockIn) },
+                    { label: 'Clock Out', value: hasRecordedClockOut(viewingAttendance) ? formatIstDateTime(viewingAttendance.clockOut) : '—' },
+                    { label: 'Active Time', value: formatDurationSeconds(viewingAttendance.totalActiveSeconds) },
+                    { label: 'Idle Time', value: formatDurationSeconds(viewingAttendance.totalIdleSeconds) },
+                    { label: 'Total Work Time', value: formatDurationSeconds(viewingAttendance.totalWorkSeconds) },
+                    { label: 'Productivity', value: `${viewingAttendance.productivityScore}%` },
+                  ],
+                },
+              ]
+            : []
+        }
       />
     </div>
   );

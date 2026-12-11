@@ -39,7 +39,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   initialTab = 'profile',
   onTabChange,
 }) => {
-  const { user, organisation, refreshProfile } = useAuth();
+  const { user, organisation, refreshProfile, setAuthTokens } = useAuth();
   const canChangePassword = user?.role === 'super_admin' || user?.role === 'admin';
   const [activeTab, setActiveTab] = useState<ProfileTab>(
     initialTab === 'password' && canChangePassword ? 'password' : 'profile'
@@ -150,7 +150,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
     setPwSaving(true);
     try {
-      await changeMyPassword({ currentPassword, newPassword });
+      const result = await changeMyPassword({ currentPassword, newPassword });
+      if (result?.tokens?.accessToken) {
+        setAuthTokens(result.tokens);
+      }
+      await refreshProfile();
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

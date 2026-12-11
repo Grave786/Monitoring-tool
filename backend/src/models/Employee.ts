@@ -76,6 +76,14 @@ const EmployeeSchema = new Schema<IEmployee>(
   }
 );
 
+const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$.{53}$/;
+
+EmployeeSchema.pre('save', async function () {
+  if (this.isModified('password') && this.password && !BCRYPT_HASH_RE.test(this.password)) {
+    this.password = await bcrypt.hash(this.password, 10);
+  }
+});
+
 EmployeeSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
   if (!this.password) return false;
   return bcrypt.compare(candidatePassword, this.password);

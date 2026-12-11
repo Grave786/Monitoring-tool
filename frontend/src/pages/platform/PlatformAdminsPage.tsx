@@ -10,6 +10,12 @@ import {
 } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { PageHeader } from '../../components/common/PageHeader';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime as formatModalIstDateTime,
+} from '../../components/common/DataViewModal';
 import { FilterErrorBanner } from '../../components/common/FilterBar';
 
 function formatIst(iso?: string | null): string {
@@ -37,6 +43,7 @@ export const PlatformAdminsPage: React.FC = () => {
   });
 
   const [addOpen, setAddOpen] = useState(false);
+  const [viewingAdmin, setViewingAdmin] = useState<any | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [formErr, setFormErr] = useState<string | null>(null);
@@ -130,7 +137,15 @@ export const PlatformAdminsPage: React.FC = () => {
                 admins.map((a) => {
                   const isSelf = a.id === currentUser?.id;
                   return (
-                    <tr key={a.id} className="hover:bg-slate-800/30 transition">
+                    <tr
+                      key={a.id}
+                      tabIndex={0}
+                      onClick={(e) => {
+                        if (!isInteractiveRowClick(e)) setViewingAdmin(a);
+                      }}
+                      onKeyDown={(e) => handleRowKeyDown(e, () => setViewingAdmin(a))}
+                      className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                    >
                       <td className="px-4 py-3 font-semibold text-white">
                         {a.name}{' '}
                         {isSelf && (
@@ -256,6 +271,29 @@ export const PlatformAdminsPage: React.FC = () => {
           </div>,
           document.body
         )}
+      <DataViewModal
+        isOpen={Boolean(viewingAdmin)}
+        onClose={() => setViewingAdmin(null)}
+        title={viewingAdmin?.name || 'Platform Admin'}
+        subtitle={viewingAdmin?.email}
+        sections={
+          viewingAdmin
+            ? [
+                {
+                  title: 'Administrator Details',
+                  fields: [
+                    { label: 'Name', value: viewingAdmin.name },
+                    { label: 'Email', value: viewingAdmin.email },
+                    { label: 'Role', value: 'super_admin' },
+                    { label: 'Status', value: <span className="capitalize">{viewingAdmin.status}</span> },
+                    { label: 'Last Login', value: formatModalIstDateTime(viewingAdmin.lastLoginAt) },
+                    { label: 'Created At', value: formatModalIstDateTime(viewingAdmin.createdAt) },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

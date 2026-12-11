@@ -17,6 +17,12 @@ import {
   useSharedFilters,
 } from '../components/common/FilterBar';
 import { PageHeader } from '../components/common/PageHeader';
+import {
+  DataViewModal,
+  isInteractiveRowClick,
+  handleRowKeyDown,
+  formatIstDateTime,
+} from '../components/common/DataViewModal';
 import { FilterToolbar } from '../components/common/FilterToolbar';
 import { DateRangeFilter } from '../components/common/DateRangeFilter';
 import { EmployeeSelect } from '../components/common/EmployeeSelect';
@@ -41,6 +47,7 @@ export const SystemMonitoringPage: React.FC = () => {
   const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [eventType, setEventType] = useState<string>('');
   const [search, setSearch] = useState<string>('');
+  const [viewingDevice, setViewingDevice] = useState<ComputerDevice | null>(null);
   const debouncedSearch = useDebouncedValue(search, 400);
 
   const isRangeValid =
@@ -322,7 +329,15 @@ export const SystemMonitoringPage: React.FC = () => {
                   const isPlugged = d.powerStatus?.isPlugged ?? true;
 
                   return (
-                    <tr key={d.id} className="hover:bg-slate-800/30 transition">
+                    <tr
+                      key={d.id}
+                      tabIndex={0}
+                      onClick={(e) => {
+                        if (!isInteractiveRowClick(e)) setViewingDevice(d);
+                      }}
+                      onKeyDown={(e) => handleRowKeyDown(e, () => setViewingDevice(d))}
+                      className="hover:bg-slate-800/30 transition cursor-pointer focus:outline-none focus:bg-slate-800/40"
+                    >
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-brand-300">
@@ -510,6 +525,34 @@ export const SystemMonitoringPage: React.FC = () => {
           </div>
         )}
       </div>
+      <DataViewModal
+        isOpen={Boolean(viewingDevice)}
+        onClose={() => setViewingDevice(null)}
+        title={viewingDevice?.computerName || 'System Device Details'}
+        subtitle={viewingDevice?.osPlatform}
+        sections={
+          viewingDevice
+            ? [
+                {
+                  title: 'Device & Power Telemetry',
+                  fields: [
+                    { label: 'Computer Name', value: viewingDevice.computerName },
+                    { label: 'OS Platform', value: `${viewingDevice.osPlatform} ${viewingDevice.osVersion || ''}`.trim() },
+                    { label: 'Status', value: <span className="capitalize">{viewingDevice.status}</span> },
+                    { label: 'Session State', value: <span className="capitalize">{viewingDevice.sessionState || 'unlocked'}</span> },
+                    {
+                      label: 'Power',
+                      value: `${viewingDevice.powerStatus?.batteryPercent ?? 100}% (${viewingDevice.powerStatus?.isPlugged ? 'AC Plugged' : 'Battery'})`,
+                    },
+                    { label: 'Monitoring Level', value: viewingDevice.monitoringLevel },
+                    { label: 'Assigned User', value: viewingDevice.assignedUser?.name || 'Unassigned' },
+                    { label: 'Last Heartbeat', value: formatIstDateTime(viewingDevice.lastHeartbeatAt) },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };
