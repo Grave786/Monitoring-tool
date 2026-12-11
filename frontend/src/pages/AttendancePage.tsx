@@ -142,7 +142,7 @@ function sanitizeCsvCell(val: unknown): string {
 
 export const AttendancePage: React.FC = () => {
   const { user } = useAuth();
-  const canExportMonthly = ['admin', 'hr', 'manager'].includes(user?.role || '');
+  const canExportMonthly = Boolean(user?.permissions?.includes('attendance.export'));
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [status, setStatus] = useState<string>('');

@@ -11,6 +11,7 @@ import { User } from '../models/User.js';
 import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { getIstDateString, parseIstDateRange } from '../utils/istTime.js';
 import { getPresignedScreenshotUrl, isSpacesObjectKey } from '../services/spaces.service.js';
 import { logger } from '../utils/logger.js';
@@ -19,6 +20,7 @@ export const dashboardRouter = Router();
 
 dashboardRouter.use(authenticateUser);
 dashboardRouter.use(tenantGuard);
+dashboardRouter.use(requirePermission('dashboard.view'));
 
 const dashboardQuerySchema = z.object({
   from: z.string().optional(),

@@ -8,6 +8,7 @@ import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/org
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstDateString, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
@@ -179,7 +180,7 @@ const appActivityQuerySchema = z.object({
 });
 
 // GET /api/v1/app-activity/today - Aggregated analytics for application usage
-appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+appActivityRouter.get('/today', authenticateUser, tenantGuard, requirePermission('activity.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = new mongoose.Types.ObjectId(req.organisationId);
     const parsedQuery = appActivityQuerySchema.safeParse(req.query);
@@ -316,7 +317,7 @@ appActivityRouter.get('/today', authenticateUser, tenantGuard, async (req: Reque
 });
 
 // GET /api/v1/app-activity/timeline - Detailed window title logs with filtering
-appActivityRouter.get('/timeline', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+appActivityRouter.get('/timeline', authenticateUser, tenantGuard, requirePermission('activity.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
     const parsedQuery = appActivityQuerySchema.safeParse(req.query);

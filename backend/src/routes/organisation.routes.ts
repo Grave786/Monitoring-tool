@@ -18,7 +18,7 @@ organisationRouter.use(authenticateUser);
 organisationRouter.use(tenantGuard);
 
 // GET /api/v1/organisations/current
-organisationRouter.get('/current', async (req: Request, res: Response): Promise<void> => {
+organisationRouter.get('/current', requirePermission('settings.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const org = await Organisation.findById(req.organisationId);
     if (!org) {
@@ -75,7 +75,7 @@ const updateSettingsSchema = z.object({
 });
 
 // PATCH /api/v1/organisations/current - Admins only
-organisationRouter.patch('/current', requirePermission('org.settings.write'), async (req: Request, res: Response): Promise<void> => {
+organisationRouter.patch('/current', requirePermission('settings.update'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = updateSettingsSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -181,7 +181,7 @@ organisationRouter.patch('/current', requirePermission('org.settings.write'), as
 });
 
 // GET /api/v1/organisations/stats
-organisationRouter.get('/stats', async (req: Request, res: Response): Promise<void> => {
+organisationRouter.get('/stats', requirePermission('settings.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
 
@@ -220,7 +220,7 @@ organisationRouter.get('/stats', async (req: Request, res: Response): Promise<vo
 // GET /api/v1/organisations/current/retention/status - Admins only
 organisationRouter.get(
   '/current/retention/status',
-  requirePermission('org.settings.write'),
+  requirePermission('settings.update'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const status = await getTenantRetentionStatus(req.organisationId!);
@@ -242,7 +242,7 @@ organisationRouter.get(
 // POST /api/v1/organisations/current/retention/run - Execute manual retention purge (Admin only)
 organisationRouter.post(
   '/current/retention/run',
-  requirePermission('org.settings.write'),
+  requirePermission('settings.update'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const result = await purgeExpiredTenantData(req.organisationId!, {

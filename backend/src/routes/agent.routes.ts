@@ -352,8 +352,8 @@ agentRouter.post('/heartbeat', authenticateDevice, async (req: Request, res: Res
   }
 });
 
-// GET /api/v1/agents/devices - List all registered devices (Admin, Manager, HR)
-agentRouter.get('/devices', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+// GET /api/v1/agents/devices - List all registered devices
+agentRouter.get('/devices', authenticateUser, tenantGuard, requirePermission('devices.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
     const { page, limit, skip, hasPagination } = parsePagination(
@@ -417,7 +417,7 @@ agentRouter.patch(
   '/devices/:id/policy',
   authenticateUser,
   tenantGuard,
-  requirePermission('devices.write'),
+  requirePermission('devices.update'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const { monitoringLevel, assignedUserId } = req.body;

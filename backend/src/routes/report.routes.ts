@@ -19,7 +19,7 @@ export const reportRouter = Router();
 // Apply auth and tenant guards across all report routes
 reportRouter.use(authenticateUser);
 reportRouter.use(tenantGuard);
-reportRouter.use(requirePermission('reports.read'));
+reportRouter.use(requirePermission('reports.view'));
 
 const reportFilterSchema = z.object({
   from: z.string().optional(),
@@ -466,7 +466,7 @@ reportRouter.get('/employees', async (req: Request, res: Response): Promise<void
 // GET /api/v1/reports/export/csv
 // Generates CSV download for timesheets, employee performance, or activities
 // --------------------------------------------------------------------------
-reportRouter.get('/export/csv', async (req: Request, res: Response): Promise<void> => {
+reportRouter.get('/export/csv', requirePermission('reports.export'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = new mongoose.Types.ObjectId(req.organisationId!);
     const type = (req.query.type as string) || 'timesheets';

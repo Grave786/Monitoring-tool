@@ -28,6 +28,7 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   path: string;
+  permission?: string;
   badge?: string;
   isImplemented?: boolean;
 }
@@ -38,43 +39,52 @@ interface NavSection {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => {
-  const { organisation } = useAuth();
+  const { user, organisation } = useAuth();
+  const userPermissions = user?.permissions || [];
+  const hasPerm = (perm?: string) => !perm || userPermissions.includes(perm);
 
   const navSections: NavSection[] = [
     {
       title: 'OVERVIEW',
       items: [
-        { label: 'Dashboard', icon: LayoutDashboard, path: '/', isImplemented: true },
+        { label: 'Dashboard', icon: LayoutDashboard, path: '/', permission: 'dashboard.view', isImplemented: true },
       ],
     },
     {
       title: 'WORKFORCE',
       items: [
-        { label: 'Employees & Users', icon: Users, path: '/users', isImplemented: true },
-        { label: 'Attendance & Activity', icon: CalendarCheck, path: '/attendance', isImplemented: true },
-        { label: 'Activity Logs', icon: Activity, path: '/activity-logs', isImplemented: true },
-        { label: 'Web & Browsers', icon: Globe, path: '/browser-activity', isImplemented: true },
-        { label: 'Screenshots', icon: Camera, path: '/screenshots', isImplemented: true },
+        { label: 'Employees & Users', icon: Users, path: '/users', permission: 'users.view', isImplemented: true },
+        { label: 'Attendance & Activity', icon: CalendarCheck, path: '/attendance', permission: 'attendance.view', isImplemented: true },
+        { label: 'Activity Logs', icon: Activity, path: '/activity-logs', permission: 'activity.view', isImplemented: true },
+        { label: 'Web & Browsers', icon: Globe, path: '/browser-activity', permission: 'browser.view', isImplemented: true },
+        { label: 'Screenshots', icon: Camera, path: '/screenshots', permission: 'screenshots.view', isImplemented: true },
       ],
     },
     {
       title: 'INFRASTRUCTURE',
       items: [
-        { label: 'Computers & Agents', icon: Monitor, path: '/devices', isImplemented: true },
-        { label: 'System & Power Monitoring', icon: Cpu, path: '/system-monitoring', isImplemented: true },
-        { label: 'Monitoring Policies', icon: ShieldCheck, path: '/settings', isImplemented: true },
+        { label: 'Computers & Agents', icon: Monitor, path: '/devices', permission: 'devices.view', isImplemented: true },
+        { label: 'System & Power Monitoring', icon: Cpu, path: '/system-monitoring', permission: 'system_events.view', isImplemented: true },
+        { label: 'Monitoring Policies', icon: ShieldCheck, path: '/settings', permission: 'settings.view', isImplemented: true },
       ],
     },
     {
       title: 'ORGANISATION & ACCESS',
       items: [
-        { label: 'Organisation Settings', icon: Settings, path: '/settings', isImplemented: true },
-        { label: 'Roles & RBAC', icon: KeyRound, path: '/roles', isImplemented: true },
-        { label: 'Workforce Reports', icon: FileBarChart2, path: '/reports', isImplemented: true },
-        { label: 'Audit Logs', icon: ScrollText, path: '/audit-logs', isImplemented: true },
+        { label: 'Organisation Settings', icon: Settings, path: '/settings', permission: 'settings.view', isImplemented: true },
+        { label: 'Roles & RBAC', icon: KeyRound, path: '/roles', permission: 'roles.view', isImplemented: true },
+        { label: 'Workforce Reports', icon: FileBarChart2, path: '/reports', permission: 'reports.view', isImplemented: true },
+        { label: 'Audit Logs', icon: ScrollText, path: '/audit-logs', permission: 'audit_logs.view', isImplemented: true },
       ],
     },
   ];
+
+  const visibleSections = navSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => hasPerm(item.permission)),
+    }))
+    .filter((section) => section.items.length > 0);
 
   return (
     <aside className="w-64 bg-[#0d1424] border-r border-slate-800/80 flex flex-col shrink-0 h-screen sticky top-0">
@@ -91,7 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate }) => 
 
       {/* Nav items */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
-        {navSections.map((section, idx) => (
+        {visibleSections.map((section, idx) => (
           <div key={idx} className="space-y-1">
             <p className="px-3 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
               {section.title}

@@ -4,6 +4,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
+import { Employee } from '../models/Employee.js';
 import { Computer } from '../models/Computer.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
@@ -372,10 +373,13 @@ platformRouter.post('/tenants', platformWriteRateLimiter, async (req: Request, r
     const normalizedSlug = (slug || resolvedOrgId).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     const normalizedEmail = admin.email.toLowerCase();
 
-    const [existingSlug, existingEmail] = await Promise.all([
+    const emailRegex = new RegExp(`^${escapeRegex(normalizedEmail)}$`, 'i');
+    const [existingSlug, existingUserEmail, existingEmployeeEmail] = await Promise.all([
       Organisation.findOne({ $or: [{ slug: normalizedSlug }, { org_id: resolvedOrgId }] }).select('_id').lean(),
-      User.findOne({ email: normalizedEmail }).select('_id').lean(),
+      User.findOne({ email: emailRegex }).select('_id').lean(),
+      Employee.findOne({ email: emailRegex }).select('_id').lean(),
     ]);
+    const existingEmail = existingUserEmail || existingEmployeeEmail;
 
     if (existingSlug) {
       res.status(409).json({

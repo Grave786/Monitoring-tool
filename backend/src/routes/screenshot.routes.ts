@@ -227,7 +227,7 @@ screenshotRouter.get(
   '/',
   authenticateUser,
   tenantGuard,
-  requirePermission('screenshots.read'),
+  requirePermission('screenshots.view'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;
@@ -416,6 +416,7 @@ screenshotRouter.delete(
   '/:id',
   authenticateUser,
   tenantGuard,
+  requirePermission('screenshots.delete'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;

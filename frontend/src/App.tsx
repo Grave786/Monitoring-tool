@@ -33,6 +33,21 @@ function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';
 }
 
+const ROUTE_PERMISSIONS: Record<string, string> = {
+  '/': 'dashboard.view',
+  '/attendance': 'attendance.view',
+  '/activity-logs': 'activity.view',
+  '/browser-activity': 'browser.view',
+  '/screenshots': 'screenshots.view',
+  '/system-monitoring': 'system_events.view',
+  '/users': 'users.view',
+  '/roles': 'roles.view',
+  '/devices': 'devices.view',
+  '/reports': 'reports.view',
+  '/audit-logs': 'audit_logs.view',
+  '/settings': 'settings.view',
+};
+
 const PAGE_TITLES: Record<string, string> = {
   '/': 'Dashboard',
   '/attendance': 'Attendance',
@@ -252,6 +267,39 @@ const AppShell: React.FC = () => {
           isAuthenticated={true}
           onGoHome={() => navigate('/')}
         />
+      );
+    }
+
+    const requiredPermission = ROUTE_PERMISSIONS[currentPath];
+    if (requiredPermission && !(user.permissions || []).includes(requiredPermission)) {
+      return (
+        <div className="min-h-[60vh] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-slate-900/80 border border-slate-800 rounded-2xl p-8 text-center shadow-2xl">
+            <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto mb-4 text-lg font-bold">
+              403
+            </div>
+            <h2 className="text-lg font-bold text-white mb-2">Access Denied</h2>
+            <p className="text-xs text-slate-400 mb-6">
+              Your assigned role does not have permission (<span className="font-mono text-slate-300">{requiredPermission}</span>) to access this module.
+            </p>
+            <div className="flex items-center justify-center gap-3">
+              {(user.permissions || []).includes('dashboard.view') && (
+                <button
+                  onClick={() => navigate('/')}
+                  className="px-4 py-2 rounded-lg gradient-brand text-xs font-semibold text-white"
+                >
+                  Go to Dashboard
+                </button>
+              )}
+              <button
+                onClick={() => openProfile('profile')}
+                className="px-4 py-2 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
+              >
+                My Profile
+              </button>
+            </div>
+          </div>
+        </div>
       );
     }
 

@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { logger } from '../utils/logger.js';
 
@@ -12,7 +12,7 @@ export const auditLogRouter = Router();
 // Apply auth and tenant guards across all audit log routes
 auditLogRouter.use(authenticateUser);
 auditLogRouter.use(tenantGuard);
-auditLogRouter.use(requireRoles('admin', 'hr'));
+auditLogRouter.use(requirePermission('audit_logs.view'));
 
 // --------------------------------------------------------------------------
 // GET /api/v1/audit-logs

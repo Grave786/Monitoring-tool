@@ -8,7 +8,7 @@ import { isBuiltInRole, isPlatformRole } from '../config/roles.js';
 import { DEFAULT_CUSTOM_ROLE_PERMISSIONS, sanitizeTenantPermissions } from '../config/permissions.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requirePermission } from '../middlewares/rbac.middleware.js';
+import { requirePermission, resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
 import { escapeRegex } from '../utils/istTime.js';
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
@@ -41,7 +41,7 @@ const updateRoleSchema = z.object({
 });
 
 // GET /api/v1/roles - List custom roles for the authenticated user's organisation (supports pagination)
-roleRouter.get('/', async (req: Request, res: Response): Promise<void> => {
+roleRouter.get('/', requirePermission('roles.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId!;
     const { search, monitoringLevel } = req.query;
@@ -88,8 +88,8 @@ roleRouter.get('/', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/v1/roles - Create a custom role (Admin only)
-roleRouter.post('/', requirePermission('roles.write'), async (req: Request, res: Response): Promise<void> => {
+// POST /api/v1/roles - Create a custom role
+roleRouter.post('/', requirePermission('roles.create'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = createRoleSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -168,7 +168,7 @@ roleRouter.post('/', requirePermission('roles.write'), async (req: Request, res:
 });
 
 // PATCH /api/v1/roles/:id - Update a custom role in current organisation
-roleRouter.patch('/:id', requirePermission('roles.write'), async (req: Request, res: Response): Promise<void> => {
+roleRouter.patch('/:id', requirePermission('roles.update'), async (req: Request, res: Response): Promise<void> => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       res.status(400).json({ success: false, message: 'Invalid role ID.', errorCode: 'INVALID_ID' });
@@ -234,6 +234,15 @@ roleRouter.patch('/:id', requirePermission('roles.write'), async (req: Request, 
     }
 
     if (parsed.data.permissions) {
+      const effective = await resolveRequestPermissions(req);
+      if (!effective.includes('roles.assign_permissions')) {
+        res.status(403).json({
+          success: false,
+          message: 'Forbidden. Missing required permission: roles.assign_permissions',
+          errorCode: 'INSUFFICIENT_PERMISSIONS',
+        });
+        return;
+      }
       const sanitized = sanitizeTenantPermissions(parsed.data.permissions);
       role.permissions = sanitized.length > 0 ? sanitized : [...DEFAULT_CUSTOM_ROLE_PERMISSIONS];
     }
@@ -267,7 +276,7 @@ roleRouter.patch('/:id', requirePermission('roles.write'), async (req: Request, 
 });
 
 // DELETE /api/v1/roles/:id - Delete a custom role if unassigned
-roleRouter.delete('/:id', requirePermission('roles.write'), async (req: Request, res: Response): Promise<void> => {
+roleRouter.delete('/:id', requirePermission('roles.delete'), async (req: Request, res: Response): Promise<void> => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       res.status(400).json({ success: false, message: 'Invalid role ID.', errorCode: 'INVALID_ID' });

@@ -8,6 +8,7 @@ import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/org
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstStartOfDayUtc, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
@@ -182,7 +183,7 @@ const systemEventsQuerySchema = z.object({
 });
 
 // GET /api/v1/system-events - Filtered event audit log
-systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+systemEventRouter.get('/', authenticateUser, tenantGuard, requirePermission('system_events.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
     const parsedQuery = systemEventsQuerySchema.safeParse(req.query);
@@ -274,7 +275,7 @@ systemEventRouter.get('/', authenticateUser, tenantGuard, async (req: Request, r
 });
 
 // GET /api/v1/system-events/stats - Aggregated hardware and session overview
-systemEventRouter.get('/stats', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+systemEventRouter.get('/stats', authenticateUser, tenantGuard, requirePermission('system_events.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
     const { from, to, userId, eventType, search } = req.query;

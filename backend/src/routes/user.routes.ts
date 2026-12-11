@@ -8,7 +8,7 @@ import { Role, BUILT_IN_ROLES } from '../models/Role.js';
 import { hashPassword } from '../utils/auth.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requireRoles } from '../middlewares/rbac.middleware.js';
+import { requirePermission, requireRoles, resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
 import { isPlatformRole } from '../config/roles.js';
 import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { escapeRegex } from '../utils/istTime.js';
@@ -27,7 +27,7 @@ function generateTemporaryPassword(): string {
 }
 
 // GET /api/v1/users - List all users (modern + legacy) in current organisation
-userRouter.get('/', async (req: Request, res: Response): Promise<void> => {
+userRouter.get('/', requirePermission('users.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId!;
     const { role, department, status, search, page, limit } = req.query;
@@ -93,8 +93,8 @@ const createUserSchema = z.object({
   mustChangePassword: z.boolean().optional(),
 });
 
-// POST /api/v1/users - Create new user in tenant (Admin & HR)
-userRouter.post('/', requireRoles('admin', 'hr'), async (req: Request, res: Response): Promise<void> => {
+// POST /api/v1/users - Create new user in tenant
+userRouter.post('/', requirePermission('users.create'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = createUserSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -215,7 +215,7 @@ userRouter.post('/', requireRoles('admin', 'hr'), async (req: Request, res: Resp
 });
 
 // GET /api/v1/users/:id - Get specific member (modern or legacy)
-userRouter.get('/:id', async (req: Request, res: Response): Promise<void> => {
+userRouter.get('/:id', requirePermission('users.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const members = await getOrganisationMembers(req.organisationId!);
     const member = members.find((m) => m.id === req.params.id);
@@ -250,7 +250,7 @@ const updateUserSchema = z.object({
 });
 
 // PATCH /api/v1/users/:id - Update user (modern or legacy)
-userRouter.patch('/:id', requireRoles('admin', 'hr'), async (req: Request, res: Response): Promise<void> => {
+userRouter.patch('/:id', requirePermission('users.update'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = updateUserSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -323,6 +323,18 @@ userRouter.patch('/:id', requireRoles('admin', 'hr'), async (req: Request, res: 
     const isSelf = targetMember.id === req.user?.userId;
     const isDeactivating =
       parsed.data.status === 'inactive' || parsed.data.status === 'suspended';
+
+    if (isDeactivating) {
+      const effective = await resolveRequestPermissions(req);
+      if (!effective.includes('users.delete')) {
+        res.status(403).json({
+          success: false,
+          message: 'Forbidden. Missing required permission: users.delete',
+          errorCode: 'INSUFFICIENT_PERMISSIONS',
+        });
+        return;
+      }
+    }
     const isDemotingFromAdmin =
       targetMember.role.toLowerCase() === 'admin' &&
       resolvedRole !== undefined &&
@@ -483,7 +495,7 @@ const resetPasswordSchema = z.object({
 });
 
 // POST /api/v1/users/:id/reset-password - Set one-time temporary password & invalidate old sessions (Admin only)
-userRouter.post('/:id/reset-password', requireRoles('admin'), async (req: Request, res: Response): Promise<void> => {
+userRouter.post('/:id/reset-password', requireRoles('admin'), requirePermission('users.reset_password'), async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = resetPasswordSchema.safeParse(req.body ?? {});
     if (!parsed.success) {

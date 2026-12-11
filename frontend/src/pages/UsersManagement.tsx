@@ -37,6 +37,13 @@ const BUILT_IN_ROLE_NAMES = ['admin', 'manager', 'hr', 'bda', 'employee'];
 
 export const UsersManagement: React.FC = () => {
   const { user: currentUser } = useAuth();
+  const perms = currentUser?.permissions || [];
+  const canCreateUser = perms.includes('users.create');
+  const canUpdateUser = perms.includes('users.update');
+  const canDeleteUser = perms.includes('users.delete');
+  const canResetUserPassword = currentUser?.role === 'admin' && perms.includes('users.reset_password');
+  const canCreateCustomRole = perms.includes('roles.create');
+  const showActionsColumn = canUpdateUser || canDeleteUser || canResetUserPassword;
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -300,7 +307,7 @@ export const UsersManagement: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {currentUser?.role === 'admin' && (
+          {canCreateCustomRole && (
             <button
               onClick={() => {
                 setRoleError(null);
@@ -314,7 +321,7 @@ export const UsersManagement: React.FC = () => {
               Create Role
             </button>
           )}
-          {['admin', 'hr'].includes(currentUser?.role || '') && (
+          {canCreateUser && (
             <button
               onClick={openAddUserModal}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg gradient-brand text-xs font-semibold text-white shadow-lg shadow-brand-500/20 hover:opacity-95 transition"
@@ -392,7 +399,7 @@ export const UsersManagement: React.FC = () => {
                 <th className="px-6 py-3.5">Department</th>
                 <th className="px-6 py-3.5">Assigned Policy</th>
                 <th className="px-6 py-3.5">Status</th>
-                {['admin', 'hr'].includes(currentUser?.role || '') && (
+                {showActionsColumn && (
                   <th className="px-6 py-3.5 text-right">Actions</th>
                 )}
               </tr>
@@ -466,17 +473,19 @@ export const UsersManagement: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    {['admin', 'hr'].includes(currentUser?.role || '') && (
+                    {showActionsColumn && (
                       <td className="px-6 py-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            onClick={() => openEditUserModal(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 text-[11px] font-medium transition"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            Edit
-                          </button>
-                          {currentUser?.role === 'admin' && (
+                          {canUpdateUser && (
+                            <button
+                              onClick={() => openEditUserModal(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 text-[11px] font-medium transition"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
+                            </button>
+                          )}
+                          {canResetUserPassword && (
                             <button
                               onClick={() =>
                                 resetPasswordMutation.mutate({
@@ -493,7 +502,7 @@ export const UsersManagement: React.FC = () => {
                               Reset
                             </button>
                           )}
-                          {!isSelf && (
+                          {!isSelf && canDeleteUser && (
                             <button
                               onClick={() =>
                                 statusMutation.mutate({

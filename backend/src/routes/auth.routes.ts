@@ -136,6 +136,8 @@ authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Resp
       req,
     });
 
+    const permissions = resolveEffectivePermissions(adminUser.role);
+
     res.status(201).json({
       success: true,
       message: 'Organisation and administrator created successfully.',
@@ -148,8 +150,11 @@ authRouter.post('/register-org', authRateLimiter, async (req: Request, res: Resp
           role: adminUser.role,
           department: adminUser.department,
           designation: adminUser.designation,
+          mustChangePassword: Boolean(adminUser.mustChangePassword),
+          permissions,
         },
         organisation: normalizeOrganisationDoc(organisation),
+        permissions,
       },
     });
   } catch (error) {
@@ -217,7 +222,10 @@ async function authenticateLegacyEmployee(
   ];
   const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
   const extraPerms = sanitizeTenantPermissions(employee.additional_permissions);
-  const blockedSet = new Set(employee.blocked_permissions || []);
+  const blockedSet = new Set<string>([
+    ...(employee.blocked_permissions || []),
+    ...sanitizeTenantPermissions(employee.blocked_permissions),
+  ]);
   const finalPermissions = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
     (p) => !blockedSet.has(p)
   );
@@ -522,6 +530,8 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
           role: user.role,
           department: user.department,
           designation: user.designation,
+          mustChangePassword: Boolean(user.mustChangePassword),
+          permissions,
         },
         organisation: normalizeOrganisationDoc(organisation),
         permissions,
@@ -663,7 +673,7 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
 // GET /me
 authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Promise<void> => {
   try {
-    const user = await User.findById(req.user?.userId).select('-passwordHash -password -previewPassword');
+    const user = await User.findById(req.user?.userId).select('-password -previewPassword');
     if (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId))) {
       if (user) {
         const userNormStatus = String(user.status || '').trim().toLowerCase();
@@ -716,7 +726,10 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
       ];
       const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
       const extraPerms = sanitizeTenantPermissions(employee.additional_permissions);
-      const blockedSet = new Set(employee.blocked_permissions || []);
+      const blockedSet = new Set<string>([
+        ...(employee.blocked_permissions || []),
+        ...sanitizeTenantPermissions(employee.blocked_permissions),
+      ]);
       const finalPermissions = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
         (p) => !blockedSet.has(p)
       );

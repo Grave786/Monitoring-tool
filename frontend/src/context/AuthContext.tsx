@@ -62,7 +62,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('workforce_access_token', data.tokens.accessToken);
       localStorage.setItem('workforce_refresh_token', data.tokens.refreshToken);
       setToken(data.tokens.accessToken);
-      setUser(data.user);
+      setUser({
+        ...data.user,
+        permissions: data.user?.permissions || data.permissions || [],
+      });
       setOrganisation(data.organisation);
     } finally {
       setIsLoading(false);
@@ -82,7 +85,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('workforce_access_token', data.tokens.accessToken);
       localStorage.setItem('workforce_refresh_token', data.tokens.refreshToken);
       setToken(data.tokens.accessToken);
-      setUser(data.user);
+      setUser({
+        ...data.user,
+        permissions: data.user?.permissions || data.permissions || [],
+      });
       setOrganisation(data.organisation);
     } finally {
       setIsLoading(false);

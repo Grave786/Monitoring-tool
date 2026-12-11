@@ -10,7 +10,7 @@ import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
-import { requirePermission } from '../middlewares/rbac.middleware.js';
+import { requirePermission, resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstDateString, getIstHoursAndMinutes, parseIstDateRange } from '../utils/istTime.js';
@@ -226,7 +226,7 @@ const todayAttendanceQuerySchema = z.object({
 });
 
 // GET /api/v1/attendance/today - Live & filtered attendance summary for organization
-attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+attendanceRouter.get('/today', authenticateUser, tenantGuard, requirePermission('attendance.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
     const parsedQuery = todayAttendanceQuerySchema.safeParse(req.query);
@@ -258,7 +258,12 @@ attendanceRouter.get('/today', authenticateUser, tenantGuard, async (req: Reques
       date: range.from === range.to ? range.from : { $gte: range.from, $lte: range.to },
     };
 
-    if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+    const effectivePerms = await resolveRequestPermissions(req);
+    const canViewAllAttendance = effectivePerms.includes('attendance.view_all');
+
+    if (!canViewAllAttendance) {
+      filter.userId = req.user?.userId;
+    } else if (userId && mongoose.Types.ObjectId.isValid(userId)) {
       filter.userId = userId;
     }
     if (status) {
@@ -1110,14 +1115,18 @@ attendanceRouter.get(
 );
 
 // GET /api/v1/attendance/timesheets - Historical timesheets query
-attendanceRouter.get('/timesheets', authenticateUser, tenantGuard, async (req: Request, res: Response): Promise<void> => {
+attendanceRouter.get('/timesheets', authenticateUser, tenantGuard, requirePermission('attendance.view'), async (req: Request, res: Response): Promise<void> => {
   try {
     const orgId = req.organisationId;
     const { startDate, endDate, userId } = req.query;
 
     const query: Record<string, unknown> = { organisationId: orgId };
-
-    if (userId) query.userId = userId;
+    const effectivePerms = await resolveRequestPermissions(req);
+    if (!effectivePerms.includes('attendance.view_all')) {
+      query.userId = req.user?.userId;
+    } else if (userId) {
+      query.userId = userId;
+    }
 
     if (startDate && endDate) {
       query.date = { $gte: String(startDate), $lte: String(endDate) };

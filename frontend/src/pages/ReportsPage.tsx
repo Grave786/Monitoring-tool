@@ -42,7 +42,8 @@ import { useAuth } from '../context/AuthContext';
 
 export const ReportsPage: React.FC = () => {
   const { user } = useAuth();
-  const canExportMonthly = ['admin', 'hr', 'manager'].includes(user?.role || '');
+  const canExportMonthly = Boolean(user?.permissions?.includes('attendance.export'));
+  const canExportReports = Boolean(user?.permissions?.includes('reports.export'));
   const [isMonthlyExportOpen, setIsMonthlyExportOpen] = useState(false);
   const [sharedFilters, setSharedFilters, resetSharedFilters] = useSharedFilters();
   const [department, setDepartment] = useState<string>('all');
@@ -176,6 +177,7 @@ export const ReportsPage: React.FC = () => {
             <FilterResetButton onReset={handleResetAll} />
 
             {/* Export Dropdown */}
+            {canExportReports && (
             <div className="relative w-full sm:w-auto">
               <button
                 type="button"
@@ -224,6 +226,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             )}
           </div>
+            )}
 
           {/* Refresh Button */}
           <button

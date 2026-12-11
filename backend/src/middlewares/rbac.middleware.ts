@@ -39,9 +39,12 @@ export async function resolveRequestPermissions(req: Request): Promise<Permissio
         ...(roleDoc?.permissions || []),
         ...((roleDoc?.CrmPermissions as string[] | undefined) || []),
       ];
-      const basePerms = resolveEffectivePermissions(resolvedRoleName, rolePermsInput, managerScope);
+      const basePerms = resolveEffectivePermissions(resolvedRoleName, emp.role_id ? rolePermsInput : undefined, managerScope);
       const extraPerms = sanitizeTenantPermissions(emp.additional_permissions);
-      const blockedSet = new Set(emp.blocked_permissions || []);
+      const blockedSet = new Set<string>([
+        ...(emp.blocked_permissions || []),
+        ...sanitizeTenantPermissions(emp.blocked_permissions),
+      ]);
       perms = Array.from(new Set<Permission>([...basePerms, ...extraPerms])).filter(
         (p) => !blockedSet.has(p)
       );
@@ -69,7 +72,7 @@ export async function resolveRequestPermissions(req: Request): Promise<Permissio
         ...(customRole?.permissions || []),
         ...((customRole?.CrmPermissions as string[] | undefined) || []),
       ];
-      perms = resolveEffectivePermissions(role, rolePermsInput);
+      perms = resolveEffectivePermissions(role, customRole ? rolePermsInput : undefined);
     }
   }
 

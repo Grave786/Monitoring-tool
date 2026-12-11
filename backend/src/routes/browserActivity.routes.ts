@@ -8,6 +8,7 @@ import { getOrganisationMemberMap, checkUserSessionValidity } from '../utils/org
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
+import { requirePermission } from '../middlewares/rbac.middleware.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstDateString, parseIstDateRange, escapeRegex } from '../utils/istTime.js';
 
@@ -216,6 +217,7 @@ browserActivityRouter.get(
   '/today',
   authenticateUser,
   tenantGuard,
+  requirePermission('browser.view'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;
@@ -352,6 +354,7 @@ browserActivityRouter.get(
   '/timeline',
   authenticateUser,
   tenantGuard,
+  requirePermission('browser.view'),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const orgId = req.organisationId;
