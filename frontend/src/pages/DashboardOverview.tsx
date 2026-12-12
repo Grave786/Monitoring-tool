@@ -18,11 +18,21 @@ import {
   AlertTriangle,
   FileBarChart2,
 } from 'lucide-react';
-import { fetchDashboardSummary, getScreenshotImageUrl } from '../services/api';
+import {
+  fetchDashboardSummary,
+  fetchDashboardIdleNow,
+  getScreenshotImageUrl,
+  IdleNowEmployee,
+} from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { PageHeader } from '../components/common/PageHeader';
 import { FilterToolbar } from '../components/common/FilterToolbar';
 import { DateRangeFilter } from '../components/common/DateRangeFilter';
+import {
+  DataViewModal,
+  formatIstDateTime,
+  handleRowKeyDown,
+} from '../components/common/DataViewModal';
 import {
   formatDateRangeLabel,
   formatShortIstDate,
@@ -153,6 +163,37 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   const maxDomainSec = Math.max(1, ...topDomains.map((d) => d.totalSeconds));
 
   const canViewReports = ['admin', 'manager', 'hr'].includes(user?.role || '');
+  const canViewIdleNow = canViewReports;
+  const [selectedIdleEmployee, setSelectedIdleEmployee] = useState<IdleNowEmployee | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const {
+    data: idleNowData,
+    isLoading: idleNowLoading,
+    isFetching: idleNowFetching,
+    refetch: refetchIdleNow,
+  } = useQuery({
+    queryKey: ['dashboard-idle-now'],
+    queryFn: fetchDashboardIdleNow,
+    enabled: canViewIdleNow,
+    refetchInterval: isTabVisible ? 20000 : false,
+    refetchIntervalInBackground: false,
+  });
+
+  useEffect(() => {
+    if (!canViewIdleNow || !isTabVisible) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [canViewIdleNow, isTabVisible]);
+
+  const computeLiveIdleMinutes = (item: IdleNowEmployee): number => {
+    const startedMs = new Date(item.idleSince).getTime();
+    if (Number.isNaN(startedMs)) return item.idleMinutes;
+    return Math.max(1, Math.floor((nowMs - startedMs) / 60000));
+  };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -166,12 +207,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         actions={
           <button
             type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
+            onClick={() => {
+              refetch();
+              if (canViewIdleNow) {
+                refetchIdleNow();
+              }
+            }}
+            disabled={isFetching || idleNowFetching}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-10 px-3.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-600 text-xs font-medium text-slate-300 hover:text-white transition-colors disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin text-brand-400' : ''}`} />
-            {isFetching ? 'Refreshing...' : 'Refresh'}
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetching || idleNowFetching ? 'animate-spin text-brand-400' : ''}`} />
+            {isFetching || idleNowFetching ? 'Refreshing...' : 'Refresh'}
           </button>
         }
       >
@@ -513,6 +559,66 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         </div>
       </div>
 
+      {/* Currently Idle Panel */}
+      {canViewIdleNow && (
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <PauseCircle className="w-4 h-4 text-amber-400" />
+              Currently Idle
+            </h2>
+            <span className="text-[11px] font-mono text-slate-400">
+              {(idleNowData?.employees?.length ?? 0)} idle
+            </span>
+          </div>
+
+          {idleNowLoading ? (
+            <SectionSkeleton rows={3} />
+          ) : (idleNowData?.employees?.length ?? 0) === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              No one is idle right now
+            </div>
+          ) : (
+            <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+              {idleNowData!.employees.map((item) => {
+                const liveMins = computeLiveIdleMinutes(item);
+                return (
+                  <div
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedIdleEmployee(item)}
+                    onKeyDown={(e) => handleRowKeyDown(e, () => setSelectedIdleEmployee(item))}
+                    className="p-3 rounded-lg bg-slate-950/60 border border-slate-800/70 hover:border-amber-500/40 hover:bg-slate-900/80 flex items-center justify-between gap-3 text-xs transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full shrink-0 bg-amber-400" />
+                        <span className="font-semibold text-white truncate">{item.name}</span>
+                        {item.isExtended && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-500/15 text-rose-300 border border-rose-500/30 shrink-0">
+                            Extended
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1 font-mono">
+                        Idle since {formatIstTime12h(item.idleSince)} IST
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-xs font-bold text-amber-300 font-mono">
+                        {liveMins}m
+                      </span>
+                      <p className="text-[10px] text-slate-400">idle</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live Status & Recent Events */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5">
@@ -706,6 +812,46 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           </button>
         )}
       </div>
+
+      <DataViewModal
+        isOpen={Boolean(selectedIdleEmployee)}
+        onClose={() => setSelectedIdleEmployee(null)}
+        title={selectedIdleEmployee?.name || 'Employee Details'}
+        subtitle={selectedIdleEmployee?.email}
+        sections={
+          selectedIdleEmployee
+            ? [
+                {
+                  title: 'Idle Status',
+                  fields: [
+                    { label: 'Employee Name', value: selectedIdleEmployee.name },
+                    { label: 'Email', value: selectedIdleEmployee.email },
+                    {
+                      label: 'Role',
+                      value: <span className="capitalize">{selectedIdleEmployee.role}</span>,
+                    },
+                    { label: 'Department', value: selectedIdleEmployee.department || '—' },
+                    { label: 'Computer', value: selectedIdleEmployee.computerName },
+                    {
+                      label: 'Idle Duration',
+                      value: `${computeLiveIdleMinutes(selectedIdleEmployee)} minute${
+                        computeLiveIdleMinutes(selectedIdleEmployee) === 1 ? '' : 's'
+                      }`,
+                    },
+                    {
+                      label: 'Idle Since (IST)',
+                      value: formatIstDateTime(selectedIdleEmployee.idleSince),
+                    },
+                    {
+                      label: 'Alert Status',
+                      value: selectedIdleEmployee.isExtended ? 'Extended Idle' : 'Idle',
+                    },
+                  ],
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 };

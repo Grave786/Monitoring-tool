@@ -12,6 +12,7 @@ export interface IAttendance extends Document {
   totalWorkSeconds: number;
   productivityScore: number; // 0 to 100 percentage
   isCurrentlyActive: boolean;
+  idleEpisodeStartedAt?: Date | null;
   status: 'present' | 'half_day' | 'absent' | 'on_break';
   lastSyncAt: Date;
   createdAt: Date;
@@ -69,6 +70,10 @@ const AttendanceSchema = new Schema<IAttendance>(
     isCurrentlyActive: {
       type: Boolean,
       default: true,
+    },
+    idleEpisodeStartedAt: {
+      type: Date,
+      default: null,
     },
     status: {
       type: String,

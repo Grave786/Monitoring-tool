@@ -30,6 +30,7 @@ class DashboardFrame(ctk.CTkFrame):
         idle_threshold: float,
         on_logout: Callable[[], None],
         shift_timings: Optional[Dict[str, str]] = None,
+        app_version: str = "1.0.2",
         **kwargs,
     ):
         super().__init__(master, fg_color=THEME["bg_dark"], **kwargs)
@@ -41,6 +42,7 @@ class DashboardFrame(ctk.CTkFrame):
         self.monitoring_policy = monitoring_policy
         self.idle_threshold = idle_threshold
         self.on_logout = on_logout
+        self.app_version = app_version
         self.shift_timings: Dict[str, str] = {
             "shiftStart": "10:00",
             "shiftEnd": "19:00",
@@ -55,6 +57,8 @@ class DashboardFrame(ctk.CTkFrame):
         self.is_monitoring = False
         self.is_workstation_idle = False
         self.is_backend_reachable = True
+        self.connection_state = "connecting"
+        self._pulse_phase = False
         self.attendance_status_text = "Ready to start"
         self.attendance_status_sub = "Click the button below to clock in"
         self.attendance_status_type = "ready"
@@ -72,7 +76,112 @@ class DashboardFrame(ctk.CTkFrame):
 
         # Start 1-second UI clock / ticker and periodic settings refresh (even before monitoring starts)
         self._tick_timer()
+        self._pulse_status_dot()
         self._schedule_settings_refresh()
+
+    def _format_display_name(self) -> str:
+        raw_name = str(self.user_info.get("name") or "").strip()
+        if raw_name and "@" not in raw_name:
+            return raw_name
+        email = str(self.user_info.get("email") or raw_name or "Employee").strip()
+        local_part = email.split("@", 1)[0] if "@" in email else email
+        words = [w for w in local_part.replace(".", " ").replace("_", " ").replace("-", " ").split() if w]
+        return " ".join(w.capitalize() for w in words) if words else "Employee"
+
+    def _format_policy_chip(self) -> str:
+        if self.monitoring_policy.monitoring_level == 2:
+            return "Level 2 · Screenshots on"
+        return "Level 1 · No screenshots"
+
+    def _format_idle_chip(self) -> str:
+        secs = max(1, int(round(self.idle_threshold)))
+        if secs >= 60 and secs % 60 == 0:
+            return f"Idle after {secs // 60} min"
+        if secs >= 60:
+            mins = round(secs / 60, 1)
+            return f"Idle after {mins:g} min"
+        return f"Idle after {secs}s"
+
+    def _update_footer_chips(self):
+        if self._destroyed:
+            return
+        self.policy_chip.configure(text=self._format_policy_chip())
+        self.idle_chip.configure(text=self._format_idle_chip())
+
+    def _update_connection_status(self, state: str):
+        if self._destroyed:
+            return
+        self.connection_state = state
+        if state == "connected":
+            self.conn_dot_label.configure(text_color=THEME["emerald"])
+            self.conn_status_label.configure(text="Connected", text_color=THEME["text_secondary"])
+        elif state == "offline":
+            self.conn_dot_label.configure(text_color=THEME["ruby"])
+            self.conn_status_label.configure(text="Offline", text_color=THEME["text_ruby"])
+        else:
+            self.conn_dot_label.configure(text_color=THEME["amber"])
+            self.conn_status_label.configure(text="Connecting", text_color=THEME["text_secondary"])
+
+    def sync_autostart_state(self):
+        if self._destroyed:
+            return
+        try:
+            self.autostart_var.set(autostart.is_enabled())
+        except Exception:
+            pass
+
+    def _attach_tooltip(self, widget, text: str):
+        tip_win = {"win": None}
+
+        def show_tip(_event=None):
+            if self._destroyed or tip_win["win"] is not None:
+                return
+            try:
+                import tkinter as tk
+                tw = tk.Toplevel(widget)
+                tw.wm_overrideredirect(True)
+                tw.wm_attributes("-topmost", True)
+                tw.configure(bg=THEME["card_bg_elevated"], padx=1, pady=1)
+                lbl = tk.Label(
+                    tw,
+                    text=text,
+                    bg=THEME["card_bg_elevated"],
+                    fg=THEME["text_primary"],
+                    font=(TYPOGRAPHY["family"], 9),
+                    padx=8,
+                    pady=4,
+                )
+                lbl.pack()
+                tw.update_idletasks()
+                x = max(8, widget.winfo_rootx() + widget.winfo_width() - tw.winfo_reqwidth())
+                y = max(8, widget.winfo_rooty() - tw.winfo_reqheight() - 6)
+                tw.wm_geometry(f"+{x}+{y}")
+                tip_win["win"] = tw
+            except Exception:
+                tip_win["win"] = None
+
+        def hide_tip(_event=None):
+            tw = tip_win["win"]
+            tip_win["win"] = None
+            if tw is not None:
+                try:
+                    tw.destroy()
+                except Exception:
+                    pass
+
+        widget.bind("<Enter>", show_tip, add="+")
+        widget.bind("<Leave>", hide_tip, add="+")
+        widget.bind("<ButtonPress-1>", hide_tip, add="+")
+
+    def _pulse_status_dot(self):
+        if self._destroyed:
+            return
+        if self.is_monitoring and not self.is_workstation_idle:
+            self._pulse_phase = not self._pulse_phase
+            dot_color = THEME["text_emerald"] if self._pulse_phase else THEME["emerald"]
+            self.status_pill.configure(text_color=dot_color)
+            self.live_indicator.configure(text_color=dot_color)
+        self.after(900, self._pulse_status_dot)
 
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
@@ -119,7 +228,7 @@ class DashboardFrame(ctk.CTkFrame):
         user_frame = ctk.CTkFrame(top_bar, fg_color="transparent")
         user_frame.grid(row=0, column=2, padx=SPACING["xl"], pady=SPACING["md"], sticky="e")
 
-        user_name = self.user_info.get("name", "Employee")
+        user_name = self._format_display_name()
         user_initials = "".join([part[0] for part in user_name.split()[:2]]).upper() or "U"
 
         avatar_label = ctk.CTkLabel(
@@ -231,10 +340,9 @@ class DashboardFrame(ctk.CTkFrame):
         self.status_pill.pack(pady=(SPACING["xl"], SPACING["md"]))
 
         # Welcome Greeting
-        welcome_user_name = user_name.upper()
         self.welcome_label = ctk.CTkLabel(
             center_card,
-            text=f"Welcome, {welcome_user_name}",
+            text=f"Welcome, {user_name}",
             font=ctk.CTkFont(*TYPOGRAPHY["heading"]),
             text_color=THEME["text_primary"],
         )
@@ -407,34 +515,81 @@ class DashboardFrame(ctk.CTkFrame):
         self.action_hint.pack(pady=(0, SPACING["lg"]))
 
         # -------------------------------------------------------------
-        # 3. Bottom Compact Single-Line Status Bar
+        # 3. Bottom Compact Modern Status Bar
         # -------------------------------------------------------------
-        footer_strip = ctk.CTkFrame(
-            self,
-            fg_color=THEME["card_bg"],
-            height=30,
-            corner_radius=0,
-            border_width=1,
-            border_color=THEME["card_border"],
-        )
-        footer_strip.grid(row=2, column=0, sticky="ew")
+        footer_container = ctk.CTkFrame(self, fg_color=THEME["card_bg"], corner_radius=0)
+        footer_container.grid(row=2, column=0, sticky="ew")
+        footer_container.grid_columnconfigure(0, weight=1)
 
-        level_text = (
-            "LEVEL 2 (Full Telemetry & Screenshots)"
-            if self.monitoring_policy.monitoring_level == 2
-            else "LEVEL 1 (Activity Telemetry Only)"
+        footer_top_border = ctk.CTkFrame(
+            footer_container,
+            fg_color=THEME["card_border"],
+            height=1,
+            corner_radius=0,
         )
-        self.footer_label = ctk.CTkLabel(
-            footer_strip,
-            text=f"Policy: {level_text}  •  Idle Threshold: {int(self.idle_threshold)}s  •  Endpoint: {self.client.base_url}",
+        footer_top_border.grid(row=0, column=0, sticky="ew")
+
+        footer_strip = ctk.CTkFrame(footer_container, fg_color="transparent", corner_radius=0)
+        footer_strip.grid(row=1, column=0, sticky="ew", padx=SPACING["lg"], pady=6)
+        footer_strip.grid_columnconfigure(0, weight=0)
+        footer_strip.grid_columnconfigure(1, weight=1)
+        footer_strip.grid_columnconfigure(2, weight=0)
+
+        # Left: compact policy & idle chips
+        left_chips = ctk.CTkFrame(footer_strip, fg_color="transparent")
+        left_chips.grid(row=0, column=0, sticky="w")
+
+        self.policy_chip = ctk.CTkLabel(
+            left_chips,
+            text=self._format_policy_chip(),
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
-            text_color=THEME["text_muted"],
+            text_color=THEME["text_secondary"],
+            fg_color=THEME["card_bg_elevated"],
+            corner_radius=RADIUS["sm"],
+            padx=8,
+            pady=2,
         )
-        self.footer_label.pack(side="left", padx=SPACING["lg"], pady=SPACING["xs"])
+        self.policy_chip.pack(side="left", padx=(0, SPACING["xs"]))
+
+        self.idle_chip = ctk.CTkLabel(
+            left_chips,
+            text=self._format_idle_chip(),
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["text_secondary"],
+            fg_color=THEME["card_bg_elevated"],
+            corner_radius=RADIUS["sm"],
+            padx=8,
+            pady=2,
+        )
+        self.idle_chip.pack(side="left")
+
+        # Centre: connection status with coloured dot
+        centre_status = ctk.CTkFrame(footer_strip, fg_color="transparent")
+        centre_status.grid(row=0, column=1)
+
+        self.conn_dot_label = ctk.CTkLabel(
+            centre_status,
+            text="●",
+            font=ctk.CTkFont(family=TYPOGRAPHY["family"], size=10),
+            text_color=THEME["amber"],
+        )
+        self.conn_dot_label.pack(side="left", padx=(0, 4))
+
+        self.conn_status_label = ctk.CTkLabel(
+            centre_status,
+            text="Connecting",
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["text_secondary"],
+        )
+        self.conn_status_label.pack(side="left")
+
+        # Right: Start with Windows switch + app version
+        right_controls = ctk.CTkFrame(footer_strip, fg_color="transparent")
+        right_controls.grid(row=0, column=2, sticky="e")
 
         self.autostart_var = ctk.BooleanVar(value=autostart.is_enabled())
         self.autostart_switch = ctk.CTkSwitch(
-            footer_strip,
+            right_controls,
             text="Start with Windows",
             variable=self.autostart_var,
             command=self._on_toggle_autostart,
@@ -444,7 +599,19 @@ class DashboardFrame(ctk.CTkFrame):
             switch_height=18,
             cursor="hand2",
         )
-        self.autostart_switch.pack(side="right", padx=SPACING["lg"], pady=SPACING["xs"])
+        self.autostart_switch.pack(side="left", padx=(0, SPACING["md"]))
+        self._attach_tooltip(
+            self.autostart_switch,
+            "Opens Requin automatically when you sign in to Windows",
+        )
+
+        self.version_label = ctk.CTkLabel(
+            right_controls,
+            text=f"v{self.app_version}",
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["text_muted"],
+        )
+        self.version_label.pack(side="left")
 
     def _on_toggle_autostart(self):
         desired = bool(self.autostart_var.get())
@@ -645,6 +812,7 @@ class DashboardFrame(ctk.CTkFrame):
 
         if not res.get("success"):
             self.is_backend_reachable = False
+            self._update_connection_status("offline")
             if not self.is_monitoring:
                 self.status_pill.configure(
                     text="● MONITORING: OFFLINE",
@@ -658,6 +826,7 @@ class DashboardFrame(ctk.CTkFrame):
             )
             return
 
+        self._update_connection_status("connected")
         if not self.is_backend_reachable:
             self.is_backend_reachable = True
             self._hide_feedback()
@@ -728,6 +897,7 @@ class DashboardFrame(ctk.CTkFrame):
             return
 
         self.is_backend_reachable = True
+        self._update_connection_status("connected")
         data = res.get("data", {})
         if data.get("shiftTimings"):
             self._apply_shift_timings(data.get("shiftTimings"))
@@ -934,6 +1104,7 @@ class DashboardFrame(ctk.CTkFrame):
 
             sync_res = att_res.get("sync_result", {})
             if isinstance(sync_res, dict) and sync_res.get("success"):
+                self._update_connection_status("connected")
                 sync_data = sync_res.get("data", {})
                 if isinstance(sync_data, dict) and "totalActiveSeconds" in sync_data:
                     self.active_seconds = int(sync_data["totalActiveSeconds"])
@@ -959,14 +1130,8 @@ class DashboardFrame(ctk.CTkFrame):
                 if self.worker:
                     self.worker.idle_threshold_seconds = new_idle
                     self.worker.attendance_tracker.idle_threshold_seconds = new_idle
-                level_text = (
-                    "LEVEL 2 (Full Telemetry & Screenshots)"
-                    if self.monitoring_policy.monitoring_level == 2
-                    else "LEVEL 1 (Activity Telemetry Only)"
-                )
-                self.footer_label.configure(
-                    text=f"Policy: {level_text}  •  Idle Threshold: {int(self.idle_threshold)}s  •  Endpoint: {self.client.base_url}"
-                )
+            self._update_connection_status("connected")
+            self._update_footer_chips()
 
         if not self._destroyed:
             self.after(0, update_ui)
@@ -1170,6 +1335,7 @@ class DashboardFrame(ctk.CTkFrame):
             return
 
         self.is_backend_reachable = True
+        self._update_connection_status("connected")
         data = res.get("data", {})
         if data.get("shiftTimings"):
             self._apply_shift_timings(data.get("shiftTimings"))

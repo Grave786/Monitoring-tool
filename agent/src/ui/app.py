@@ -74,8 +74,15 @@ class AgentApp(ctk.CTk):
         # Refresh auto-start path if already enabled (handles moved exe)
         autostart.refresh()
 
+        # Sync auto-start switch with real HKCU Run state whenever window regains focus
+        self.bind("<FocusIn>", self._on_window_focus_in, add="+")
+
         # Initial bootstrap: check for cached user session or show login
         self._bootstrap_session()
+
+    def _on_window_focus_in(self, event):
+        if event.widget is self and isinstance(self.current_frame, DashboardFrame):
+            self.current_frame.sync_autostart_state()
 
     def _load_prefilled_credentials(self) -> tuple[str, str, bool]:
         """Loads remembered email and DPAPI-decrypted password if Remember me is enabled."""
@@ -278,6 +285,7 @@ class AgentApp(ctk.CTk):
             monitoring_policy=self.monitoring_policy,
             idle_threshold=self.idle_threshold,
             shift_timings=self.shift_timings,
+            app_version=self.settings.agent_version,
             on_logout=self._on_logout,
         )
         self.current_frame.pack(fill="both", expand=True)

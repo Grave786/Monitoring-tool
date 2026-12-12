@@ -216,6 +216,36 @@ export interface DashboardSummaryResponse {
   recentScreenshots: ScreenshotItem[];
 }
 
+export interface IdleNowEmployee {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+  department?: string;
+  computerName: string;
+  idleSince: string;
+  idleMinutes: number;
+  isExtended: boolean;
+}
+
+export interface IdleNowResponse {
+  idleThresholdSeconds: number;
+  extendedLimitSeconds: number;
+  employees: IdleNowEmployee[];
+}
+
+export async function fetchDashboardIdleNow(): Promise<IdleNowResponse> {
+  const response = await fetch(apiUrl('/api/v1/dashboard/idle-now'), {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || 'Failed to fetch currently idle employees');
+  }
+  return data.data;
+}
+
 export async function fetchDashboardSummary(filters?: {
   from?: string;
   to?: string;
@@ -1975,6 +2005,94 @@ export async function updatePlatformAdminStatus(
   const data = await response.json();
   if (!response.ok || !data.success) {
     throw new Error(data.message || 'Failed to update platform admin status');
+  }
+}
+
+export interface NotificationItem {
+  id: string;
+  type: 'EXTENDED_IDLE' | string;
+  employeeId?: string;
+  employeeName: string;
+  idleMinutes: number;
+  message?: string;
+  createdAt: string;
+  readAt?: string | null;
+}
+
+export interface NotificationsResponse {
+  notifications: NotificationItem[];
+  unreadCount: number;
+}
+
+export async function fetchNotifications(params?: {
+  unread?: boolean;
+  limit?: number;
+}): Promise<NotificationsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.unread) qs.set('unread', 'true');
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const queryStr = qs.toString();
+
+  const response = await fetch(
+    apiUrl(queryStr ? `/api/v1/notifications?${queryStr}` : '/api/v1/notifications'),
+    { headers: getAuthHeaders() }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) {
+    const err = new Error(data?.message || 'Failed to fetch notifications') as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+
+  const rawList: any[] = Array.isArray(data.data)
+    ? data.data
+    : Array.isArray(data.data?.notifications)
+    ? data.data.notifications
+    : Array.isArray(data.notifications)
+    ? data.notifications
+    : [];
+
+  const notifications: NotificationItem[] = rawList.map((n) => ({
+    id: String(n.id || n._id),
+    type: n.type || 'EXTENDED_IDLE',
+    employeeId: n.employeeId ? String(n.employeeId) : undefined,
+    employeeName: n.employeeName || 'Employee',
+    idleMinutes: Number(n.idleMinutes || 0),
+    message: n.message,
+    createdAt: n.createdAt,
+    readAt: n.readAt ?? null,
+  }));
+
+  const unreadCount = Number(
+    data.unreadCount ?? data.data?.unreadCount ?? data.meta?.unreadCount ?? 0
+  );
+
+  return { notifications, unreadCount };
+}
+
+export async function markNotificationRead(id: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/v1/notifications/${id}/read`), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) {
+    const err = new Error(data?.message || 'Failed to mark notification as read') as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+}
+
+export async function markAllNotificationsRead(): Promise<void> {
+  const response = await fetch(apiUrl('/api/v1/notifications/read-all'), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) {
+    const err = new Error(data?.message || 'Failed to mark all notifications as read') as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
 }
 

@@ -170,6 +170,7 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
         totalWorkSeconds: effectiveActiveSeconds + idleSeconds,
         productivityScore: effectiveActiveSeconds + idleSeconds > 0 ? Math.round((effectiveActiveSeconds / (effectiveActiveSeconds + idleSeconds)) * 100) : 100,
         isCurrentlyActive: !isIdle,
+        idleEpisodeStartedAt: isIdle ? now : null,
         status: 'present',
         lastSyncAt: now,
       });
@@ -179,6 +180,13 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
       record.totalWorkSeconds = record.totalActiveSeconds + record.totalIdleSeconds;
       record.clockOut = now;
       record.isCurrentlyActive = !isIdle;
+      if (isIdle) {
+        if (!record.idleEpisodeStartedAt) {
+          record.idleEpisodeStartedAt = now;
+        }
+      } else {
+        record.idleEpisodeStartedAt = null;
+      }
       record.lastSyncAt = now;
       if (computerId) record.computerId = computerId;
 
@@ -1230,12 +1238,14 @@ attendanceRouter.post('/clock-in', async (req: Request, res: Response): Promise<
         totalWorkSeconds: 0,
         productivityScore: 100,
         isCurrentlyActive: true,
+        idleEpisodeStartedAt: null,
         status: isLate ? 'half_day' : 'present',
         lastSyncAt: now,
       });
     } else {
       // Re-activating or updating clockIn
       record.isCurrentlyActive = true;
+      record.idleEpisodeStartedAt = null;
       record.lastSyncAt = now;
       if (computerId) record.computerId = computerId;
       if (isLate && record.status !== 'half_day') {
@@ -1314,12 +1324,14 @@ attendanceRouter.post('/clock-out', async (req: Request, res: Response): Promise
         totalWorkSeconds: 0,
         productivityScore: 100,
         isCurrentlyActive: false,
+        idleEpisodeStartedAt: null,
         status: 'half_day',
         lastSyncAt: now,
       });
     } else {
       record.clockOut = now;
       record.isCurrentlyActive = false;
+      record.idleEpisodeStartedAt = null;
       record.lastSyncAt = now;
       if (isEarly) {
         record.status = 'half_day';

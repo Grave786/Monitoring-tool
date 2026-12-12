@@ -8,6 +8,7 @@ import { Computer } from '../models/Computer.js';
 import { Screenshot } from '../models/Screenshot.js';
 import { SystemEvent } from '../models/SystemEvent.js';
 import { User } from '../models/User.js';
+import { Organisation } from '../models/Organisation.js';
 import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
@@ -368,6 +369,121 @@ dashboardRouter.get('/summary', async (req: Request, res: Response): Promise<voi
       success: false,
       message: 'Failed to load dashboard summary.',
       errorCode: 'DASHBOARD_SUMMARY_ERROR',
+    });
+  }
+});
+
+// GET /api/v1/dashboard/idle-now - Employees currently idle in the organisation
+dashboardRouter.get('/idle-now', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const orgId = new mongoose.Types.ObjectId(req.organisationId!);
+    const role = (req.user?.role || 'employee').trim().toLowerCase();
+    const canViewOrgDashboard = role === 'admin' || role === 'manager' || role === 'hr';
+
+    if (!canViewOrgDashboard) {
+      res.status(403).json({
+        success: false,
+        message: 'Forbidden. You do not have permission to view organisation idle status.',
+        errorCode: 'INSUFFICIENT_PERMISSIONS',
+      });
+      return;
+    }
+
+    const now = new Date();
+    const todayIst = getIstDateString(now);
+    const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
+
+    const [org, members, freshComputers, todayIdleAttendance] = await Promise.all([
+      Organisation.findById(orgId).select('settings').lean(),
+      getOrganisationMembers(orgId, { status: 'active' }),
+      Computer.find({
+        organisationId: orgId,
+        status: { $ne: 'revoked' },
+        lastHeartbeatAt: { $gte: fiveMinutesAgo },
+        assignedUserId: { $ne: null },
+      })
+        .select('assignedUserId computerName lastHeartbeatAt')
+        .sort({ lastHeartbeatAt: -1 })
+        .lean(),
+      Attendance.find({
+        organisationId: orgId,
+        date: todayIst,
+        isCurrentlyActive: false,
+        idleEpisodeStartedAt: { $ne: null },
+      })
+        .select('userId idleEpisodeStartedAt lastSyncAt')
+        .lean(),
+    ]);
+
+    const idleThresholdSeconds = org?.settings?.idleThresholdSeconds ?? 180;
+    const extraMinutes = Number((org?.settings as any)?.idleAlertExtraMinutes ?? 10);
+    const extendedLimitSeconds = idleThresholdSeconds + extraMinutes * 60;
+
+    const memberMap = new Map(members.map((m) => [m.id, m]));
+    const computerByUser = new Map<string, { computerName: string; lastHeartbeatAt?: Date }>();
+    for (const comp of freshComputers) {
+      const uid = comp.assignedUserId ? String(comp.assignedUserId) : '';
+      if (uid && !computerByUser.has(uid)) {
+        computerByUser.set(uid, {
+          computerName: comp.computerName,
+          lastHeartbeatAt: comp.lastHeartbeatAt,
+        });
+      }
+    }
+
+    const idleEmployees: {
+      id: string;
+      userId: string;
+      name: string;
+      email: string;
+      role: string;
+      department?: string;
+      computerName: string;
+      idleSince: string;
+      idleMinutes: number;
+      isExtended: boolean;
+    }[] = [];
+
+    for (const rec of todayIdleAttendance) {
+      const uid = String(rec.userId);
+      const member = memberMap.get(uid);
+      const comp = computerByUser.get(uid);
+      if (!member || !comp || !rec.idleEpisodeStartedAt) continue;
+
+      const idleSinceDate = new Date(rec.idleEpisodeStartedAt);
+      const idleSeconds = Math.max(0, Math.floor((now.getTime() - idleSinceDate.getTime()) / 1000));
+      if (idleSeconds < idleThresholdSeconds) continue;
+
+      idleEmployees.push({
+        id: uid,
+        userId: uid,
+        name: member.name,
+        email: member.email,
+        role: member.role,
+        department: member.department,
+        computerName: comp.computerName,
+        idleSince: idleSinceDate.toISOString(),
+        idleMinutes: Math.max(1, Math.floor(idleSeconds / 60)),
+        isExtended: idleSeconds >= extendedLimitSeconds,
+      });
+    }
+
+    idleEmployees.sort((a, b) => b.idleMinutes - a.idleMinutes);
+
+    res.json({
+      success: true,
+      data: {
+        idleThresholdSeconds,
+        extendedLimitSeconds,
+        employees: idleEmployees,
+      },
+    });
+  } catch (error) {
+    logger.error('Failed to load currently idle employees', { error });
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load currently idle employees.',
+      errorCode: 'DASHBOARD_IDLE_NOW_ERROR',
     });
   }
 });

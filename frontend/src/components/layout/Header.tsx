@@ -14,6 +14,7 @@ import { HealthResponse, logoutUser } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { APP_NAME } from '../../constants/brand';
 import type { ProfileTab } from '../../pages/ProfilePage';
+import { NotificationBell } from './NotificationBell';
 
 interface HeaderProps {
   healthData?: HealthResponse;
@@ -163,6 +164,9 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           )}
         </div>
+
+        {/* Notification Bell */}
+        <NotificationBell currentPath={currentPath} />
 
         {/* User Pill Dropdown */}
         <div className="flex items-center pl-3 border-l border-slate-800">
