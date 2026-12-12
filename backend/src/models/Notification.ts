@@ -12,6 +12,7 @@ export interface INotification extends Document {
   message: string;
   createdAt: Date;
   readAt: Date | null;
+  dismissedAt: Date | null;
   dedupeKey: string;
 }
 
@@ -61,6 +62,10 @@ const NotificationSchema = new Schema<INotification>(
       type: Date,
       default: null,
     },
+    dismissedAt: {
+      type: Date,
+      default: null,
+    },
     dedupeKey: {
       type: String,
       required: true,
@@ -72,7 +77,7 @@ const NotificationSchema = new Schema<INotification>(
   }
 );
 
-NotificationSchema.index({ recipientUserId: 1, readAt: 1, createdAt: -1 });
+NotificationSchema.index({ recipientUserId: 1, dismissedAt: 1, readAt: 1, createdAt: -1 });
 NotificationSchema.index({ recipientUserId: 1, dedupeKey: 1 }, { unique: true });
 NotificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 60 * 60 });
 

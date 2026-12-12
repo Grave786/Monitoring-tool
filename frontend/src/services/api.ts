@@ -2105,6 +2105,32 @@ export async function markAllNotificationsRead(): Promise<void> {
   }
 }
 
+export async function dismissNotification(id: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/v1/notifications/${id}/dismiss`), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) {
+    const err = new Error(data?.message || 'Failed to dismiss notification') as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+}
+
+export async function clearAllNotifications(): Promise<void> {
+  const response = await fetch(apiUrl('/api/v1/notifications/clear-all'), {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success) {
+    const err = new Error(data?.message || 'Failed to clear notifications') as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+}
+
 export async function fetchPlatformAuditLogs(params?: {
   tenant?: string;
   action?: string;

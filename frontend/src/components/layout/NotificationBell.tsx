@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, CheckCheck, Clock, BellRing, X } from 'lucide-react';
+import { Bell, CheckCheck, Clock, BellRing, X, Trash2, AlertCircle } from 'lucide-react';
 import {
+  clearAllNotifications,
+  dismissNotification,
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead,
   NotificationItem,
+  NotificationsResponse,
 } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { DataViewModal, formatIstDateTime } from '../common/DataViewModal';
@@ -20,6 +23,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
   const queryClient = useQueryClient();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [confirmingClearAll, setConfirmingClearAll] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 64, right: 24 });
   const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
@@ -27,6 +31,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
   const [authBlocked, setAuthBlocked] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState<NotificationItem | null>(null);
   const [toastNotification, setToastNotification] = useState<NotificationItem | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
   const [desktopPermission, setDesktopPermission] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied'
   );
@@ -36,8 +41,20 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
   const seenUnreadIdsRef = useRef<Set<string>>(new Set());
   const hasInitializedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
+  const errorToastTimerRef = useRef<number | null>(null);
 
+  const queryKey = ['notifications', user?.id || user?._id || 'me'] as const;
   const isEnabled = Boolean(user && token && !authBlocked);
+
+  const showErrorToast = (msg: string) => {
+    setErrorToast(msg);
+    if (errorToastTimerRef.current) {
+      window.clearTimeout(errorToastTimerRef.current);
+    }
+    errorToastTimerRef.current = window.setTimeout(() => {
+      setErrorToast(null);
+    }, 4500);
+  };
 
   // Reset auth-blocked flag and seen state when token changes (e.g. fresh login or logout)
   useEffect(() => {
@@ -45,6 +62,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
     seenUnreadIdsRef.current = new Set();
     hasInitializedRef.current = false;
     setToastNotification(null);
+    setConfirmingClearAll(false);
     if (!token || !user) {
       setIsOpen(false);
       setSelectedNotification(null);
@@ -66,7 +84,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
   }, [isEnabled, queryClient]);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['notifications', user?.id || user?._id || 'me'],
+    queryKey,
     queryFn: () => fetchNotifications({ limit: 30 }),
     enabled: isEnabled,
     refetchInterval: isEnabled && isTabVisible ? 20_000 : false,
@@ -132,22 +150,100 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current) {
-        window.clearTimeout(toastTimerRef.current);
-      }
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (errorToastTimerRef.current) window.clearTimeout(errorToastTimerRef.current);
     };
   }, []);
 
   const markReadMutation = useMutation({
     mutationFn: (id: string) => markNotificationRead(id),
-    onSuccess: () => {
+    onMutate: async (id: string) => {
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<NotificationsResponse>(queryKey);
+      if (prev) {
+        const target = prev.notifications.find((n) => n.id === id);
+        const wasUnread = Boolean(target && !target.readAt);
+        queryClient.setQueryData<NotificationsResponse>(queryKey, {
+          notifications: prev.notifications.map((n) =>
+            n.id === id && !n.readAt ? { ...n, readAt: new Date().toISOString() } : n
+          ),
+          unreadCount: wasUnread ? Math.max(0, prev.unreadCount - 1) : prev.unreadCount,
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
 
   const markAllMutation = useMutation({
     mutationFn: () => markAllNotificationsRead(),
-    onSuccess: () => {
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<NotificationsResponse>(queryKey);
+      if (prev) {
+        const nowIso = new Date().toISOString();
+        queryClient.setQueryData<NotificationsResponse>(queryKey, {
+          notifications: prev.notifications.map((n) => ({ ...n, readAt: n.readAt || nowIso })),
+          unreadCount: 0,
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      showErrorToast('Failed to mark all notifications as read.');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+
+  const dismissMutation = useMutation({
+    mutationFn: (id: string) => dismissNotification(id),
+    onMutate: async (id: string) => {
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<NotificationsResponse>(queryKey);
+      if (prev) {
+        const target = prev.notifications.find((n) => n.id === id);
+        const wasUnread = Boolean(target && !target.readAt);
+        queryClient.setQueryData<NotificationsResponse>(queryKey, {
+          notifications: prev.notifications.filter((n) => n.id !== id),
+          unreadCount: wasUnread ? Math.max(0, prev.unreadCount - 1) : prev.unreadCount,
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      showErrorToast('Could not dismiss notification. Please try again.');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+
+  const clearAllMutation = useMutation({
+    mutationFn: () => clearAllNotifications(),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<NotificationsResponse>(queryKey);
+      queryClient.setQueryData<NotificationsResponse>(queryKey, {
+        notifications: [],
+        unreadCount: 0,
+      });
+      setConfirmingClearAll(false);
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      showErrorToast('Could not clear notifications. Please try again.');
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -163,6 +259,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
 
   useEffect(() => {
     setIsOpen(false);
+    setConfirmingClearAll(false);
   }, [currentPath]);
 
   useEffect(() => {
@@ -178,12 +275,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
         !triggerRef.current.contains(target)
       ) {
         setIsOpen(false);
+        setConfirmingClearAll(false);
       }
     };
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsOpen(false);
+        setConfirmingClearAll(false);
         triggerRef.current?.focus();
       }
     };
@@ -204,6 +303,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
 
   const handleNotificationClick = (item: NotificationItem) => {
     setIsOpen(false);
+    setConfirmingClearAll(false);
     setSelectedNotification(item);
     if (!item.readAt) {
       markReadMutation.mutate(item.id);
@@ -230,7 +330,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
         aria-label="Notifications"
         aria-haspopup="menu"
         aria-expanded={isOpen}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={() => {
+          setIsOpen((prev) => !prev);
+          setConfirmingClearAll(false);
+        }}
         className="relative p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800/60 focus:outline-none focus:ring-2 focus:ring-brand-500/60 transition cursor-pointer"
       >
         <Bell className="w-4 h-4" />
@@ -252,25 +355,65 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
           >
             {/* Header */}
             <div className="px-4 py-3 bg-slate-950/70 border-b border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs font-bold text-white">Notifications</span>
                 {unreadCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-500/20 text-brand-300 border border-brand-500/30">
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-500/20 text-brand-300 border border-brand-500/30 shrink-0">
                     {unreadCount} unread
                   </span>
                 )}
               </div>
 
-              <button
-                type="button"
-                disabled={unreadCount === 0 || markAllMutation.isPending}
-                onClick={() => markAllMutation.mutate()}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-400 hover:text-brand-300 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <CheckCheck className="w-3.5 h-3.5" />
-                <span>Mark all as read</span>
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  disabled={unreadCount === 0 || markAllMutation.isPending}
+                  onClick={() => markAllMutation.mutate()}
+                  aria-label="Mark all notifications as read"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-400 hover:text-brand-300 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Mark all as read</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={notifications.length === 0 || clearAllMutation.isPending}
+                  onClick={() => setConfirmingClearAll(true)}
+                  aria-label="Clear all notifications"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-rose-300 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear all</span>
+                </button>
+              </div>
             </div>
+
+            {/* Inline Clear-All Confirmation */}
+            {confirmingClearAll && (
+              <div className="px-4 py-2.5 bg-rose-500/10 border-b border-rose-500/25 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-rose-200">
+                  Clear all notifications?
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingClearAll(false)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-300 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearAllMutation.isPending}
+                    onClick={() => clearAllMutation.mutate()}
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-[11px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+                  >
+                    Yes
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Optional Desktop Alerts Opt-in (explicit user click only) */}
             {supportsDesktopAlerts && desktopPermission === 'default' && (
@@ -296,7 +439,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
               ) : notifications.length === 0 ? (
                 <div className="py-10 px-4 text-center">
                   <Bell className="w-6 h-6 text-slate-600 mx-auto mb-2" />
-                  <p className="text-xs font-medium text-slate-300">No notifications yet</p>
+                  <p className="text-xs font-medium text-slate-300">You&apos;re all caught up</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     Extended idle alerts will appear here when triggered.
                   </p>
@@ -305,12 +448,19 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
                 notifications.map((item) => {
                   const isUnread = !item.readAt;
                   return (
-                    <button
+                    <div
                       key={item.id}
-                      type="button"
                       role="menuitem"
+                      tabIndex={0}
                       onClick={() => handleNotificationClick(item)}
-                      className={`w-full text-left px-4 py-3 transition flex items-start gap-3 cursor-pointer ${
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleNotificationClick(item);
+                        }
+                      }}
+                      className={`w-full text-left px-4 py-3 transition flex items-start gap-3 cursor-pointer focus:outline-none focus:bg-slate-800/70 ${
                         isUnread
                           ? 'bg-brand-500/10 hover:bg-brand-500/15'
                           : 'hover:bg-slate-800/60'
@@ -333,11 +483,41 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ currentPath 
                           {formatIstDateTime(item.createdAt)}
                         </p>
                       </div>
-                    </button>
+                      <button
+                        type="button"
+                        title="Dismiss"
+                        aria-label={`Dismiss notification for ${item.employeeName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          dismissMutation.mutate(item.id);
+                        }}
+                        className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500/60 transition shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   );
                 })
               )}
             </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Error Toast */}
+      {errorToast &&
+        createPortal(
+          <div className="fixed bottom-5 right-5 z-50 max-w-sm w-full bg-rose-950/95 border border-rose-500/40 rounded-2xl shadow-2xl p-3.5 flex items-center gap-3">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <p className="text-xs text-rose-100 flex-1">{errorToast}</p>
+            <button
+              type="button"
+              aria-label="Close error message"
+              onClick={() => setErrorToast(null)}
+              className="p-1 rounded-lg text-rose-300 hover:text-white hover:bg-rose-900/60 transition shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>,
           document.body
         )}

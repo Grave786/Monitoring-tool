@@ -40,6 +40,7 @@ notificationRouter.get('/', async (req: Request, res: Response): Promise<void> =
     const recipientObjectId = new mongoose.Types.ObjectId(userId);
     const filter: Record<string, unknown> = {
       recipientUserId: recipientObjectId,
+      dismissedAt: null,
     };
     if (parsed.data.unread === 'true') {
       filter.readAt = null;
@@ -53,6 +54,7 @@ notificationRouter.get('/', async (req: Request, res: Response): Promise<void> =
         .lean(),
       Notification.countDocuments({
         recipientUserId: recipientObjectId,
+        dismissedAt: null,
         readAt: null,
       }),
     ]);
@@ -98,6 +100,7 @@ notificationRouter.post('/read-all', async (req: Request, res: Response): Promis
     const result = await Notification.updateMany(
       {
         recipientUserId: new mongoose.Types.ObjectId(userId),
+        dismissedAt: null,
         readAt: null,
       },
       { $set: { readAt: now } }
@@ -114,6 +117,111 @@ notificationRouter.post('/read-all', async (req: Request, res: Response): Promis
     res.status(500).json({
       success: false,
       message: 'Failed to mark notifications as read.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// POST /api/v1/notifications/clear-all - Dismiss all notifications for token user
+notificationRouter.post('/clear-all', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = req.user?.userId;
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required.',
+        errorCode: 'UNAUTHORIZED',
+      });
+      return;
+    }
+
+    const now = new Date();
+    const recipientObjectId = new mongoose.Types.ObjectId(userId);
+
+    const [unreadDismissed, readDismissed] = await Promise.all([
+      Notification.updateMany(
+        { recipientUserId: recipientObjectId, dismissedAt: null, readAt: null },
+        { $set: { dismissedAt: now, readAt: now } }
+      ),
+      Notification.updateMany(
+        { recipientUserId: recipientObjectId, dismissedAt: null, readAt: { $ne: null } },
+        { $set: { dismissedAt: now } }
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        clearedCount: (unreadDismissed.modifiedCount ?? 0) + (readDismissed.modifiedCount ?? 0),
+      },
+    });
+  } catch (error) {
+    logger.error(`Error clearing notifications: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to clear notifications.',
+      errorCode: 'INTERNAL_ERROR',
+    });
+  }
+});
+
+// POST /api/v1/notifications/:id/dismiss - Dismiss single notification for token user
+notificationRouter.post('/:id/dismiss', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = req.user?.userId;
+    const { id } = req.params;
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required.',
+        errorCode: 'UNAUTHORIZED',
+      });
+      return;
+    }
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid notification id.',
+        errorCode: 'VALIDATION_ERROR',
+      });
+      return;
+    }
+
+    const doc = await Notification.findOne({
+      _id: new mongoose.Types.ObjectId(id),
+      recipientUserId: new mongoose.Types.ObjectId(userId),
+      dismissedAt: null,
+    });
+
+    if (!doc) {
+      res.status(404).json({
+        success: false,
+        message: 'Notification not found.',
+        errorCode: 'NOTIFICATION_NOT_FOUND',
+      });
+      return;
+    }
+
+    const now = new Date();
+    doc.dismissedAt = now;
+    if (!doc.readAt) {
+      doc.readAt = now;
+    }
+    await doc.save();
+
+    res.json({
+      success: true,
+      data: {
+        id: String(doc._id),
+        dismissedAt: doc.dismissedAt,
+        readAt: doc.readAt,
+      },
+    });
+  } catch (error) {
+    logger.error(`Error dismissing notification: ${(error as Error).message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to dismiss notification.',
       errorCode: 'INTERNAL_ERROR',
     });
   }
