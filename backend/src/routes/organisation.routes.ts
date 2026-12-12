@@ -62,6 +62,8 @@ const updateSettingsSchema = z.object({
     screenshotIntervalSeconds: z.number().min(30).max(3600).optional(),
     dataRetentionDays: z.number().min(7).max(365).optional(),
     idleThresholdSeconds: z.number().min(30).max(1800).optional(),
+    idleAlertExtraMinutes: z.number().int().min(1).max(240).optional(),
+    idleAlertRecipientIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/, 'Invalid user id')).optional(),
     shiftStart: z.string().regex(hhmmRegex, 'shiftStart must be 24-hour HH:mm').optional(),
     shiftEnd: z.string().regex(hhmmRegex, 'shiftEnd must be 24-hour HH:mm').optional(),
     lateAfter: z.string().regex(hhmmRegex, 'lateAfter must be 24-hour HH:mm').optional(),

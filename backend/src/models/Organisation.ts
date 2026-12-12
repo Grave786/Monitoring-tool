@@ -5,6 +5,8 @@ export interface IOrganisationSettings {
   screenshotIntervalSeconds: number;
   dataRetentionDays: number;
   idleThresholdSeconds: number;
+  idleAlertExtraMinutes?: number;
+  idleAlertRecipientIds?: (Types.ObjectId | string)[];
   shiftStart: string;  // 24-hour HH:mm IST, e.g. "10:00"
   shiftEnd: string;    // 24-hour HH:mm IST, e.g. "19:00"
   lateAfter: string;   // 24-hour HH:mm IST, e.g. "10:10"
@@ -132,6 +134,15 @@ const OrganisationSchema = new Schema<IOrganisation>(
         type: Number,
         default: 180, // 3 minutes
       },
+      idleAlertExtraMinutes: {
+        type: Number,
+        default: 10,
+      },
+      idleAlertRecipientIds: {
+        type: [Schema.Types.ObjectId],
+        ref: 'User',
+        default: [],
+      },
       shiftStart: {
         type: String,
         default: '10:00',
@@ -214,6 +225,10 @@ export function normalizeOrganisationDoc(org: any): NormalizedOrganisation {
       screenshotIntervalSeconds: rawSettings.screenshotIntervalSeconds ?? 300,
       dataRetentionDays: rawSettings.dataRetentionDays ?? 90,
       idleThresholdSeconds: rawSettings.idleThresholdSeconds ?? 180,
+      idleAlertExtraMinutes: rawSettings.idleAlertExtraMinutes ?? 10,
+      idleAlertRecipientIds: Array.isArray(rawSettings.idleAlertRecipientIds)
+        ? rawSettings.idleAlertRecipientIds.map((id: any) => String(id))
+        : [],
       shiftStart: rawSettings.shiftStart || '10:00',
       shiftEnd: rawSettings.shiftEnd || '19:00',
       lateAfter: rawSettings.lateAfter || '10:10',

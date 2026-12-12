@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
@@ -6,6 +7,7 @@ import { Employee } from '../models/Employee.js';
 import { Role } from '../models/Role.js';
 import { hashPassword, generateTokenPair, verifyRefreshToken, verifyAccessToken } from '../utils/auth.js';
 import { Computer } from '../models/Computer.js';
+import { Attendance } from '../models/Attendance.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
@@ -18,7 +20,7 @@ import {
   sanitizeTenantPermissions,
 } from '../config/permissions.js';
 import { logAuditEvent, extractClientIp } from '../utils/auditLogger.js';
-import { escapeRegex } from '../utils/istTime.js';
+import { escapeRegex, getIstDateString } from '../utils/istTime.js';
 import { checkUserSessionValidity } from '../utils/orgMembers.js';
 import { logger } from '../utils/logger.js';
 
@@ -617,6 +619,17 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
         errorCode: 'UNAUTHORIZED',
       });
       return;
+    }
+
+    if (source === 'agent' && orgId && userId && mongoose.Types.ObjectId.isValid(userId)) {
+      await Attendance.updateOne(
+        {
+          organisationId: new mongoose.Types.ObjectId(orgId),
+          userId: new mongoose.Types.ObjectId(userId),
+          date: getIstDateString(),
+        },
+        { $set: { idleEpisodeStartedAt: null, idleEpisodeAlertSent: false } }
+      );
     }
 
     let actorName: string | undefined;

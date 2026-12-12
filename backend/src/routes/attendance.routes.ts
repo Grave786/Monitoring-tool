@@ -14,6 +14,7 @@ import { requirePermission, resolveRequestPermissions } from '../middlewares/rba
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
 import { getServerNow, getIstDateString, getIstHoursAndMinutes, parseIstDateRange } from '../utils/istTime.js';
+import { evaluateExtendedIdleForRecord } from '../services/idleAlert.service.js';
 
 export const attendanceRouter = Router();
 
@@ -171,6 +172,7 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
         productivityScore: effectiveActiveSeconds + idleSeconds > 0 ? Math.round((effectiveActiveSeconds / (effectiveActiveSeconds + idleSeconds)) * 100) : 100,
         isCurrentlyActive: !isIdle,
         idleEpisodeStartedAt: isIdle ? now : null,
+        idleEpisodeAlertSent: false,
         status: 'present',
         lastSyncAt: now,
       });
@@ -183,9 +185,11 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
       if (isIdle) {
         if (!record.idleEpisodeStartedAt) {
           record.idleEpisodeStartedAt = now;
+          record.idleEpisodeAlertSent = false;
         }
       } else {
         record.idleEpisodeStartedAt = null;
+        record.idleEpisodeAlertSent = false;
       }
       record.lastSyncAt = now;
       if (computerId) record.computerId = computerId;
@@ -199,6 +203,10 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
     }
 
     await record.save();
+
+    if (isIdle) {
+      void evaluateExtendedIdleForRecord(record);
+    }
 
     res.json({
       success: true,
@@ -1239,6 +1247,7 @@ attendanceRouter.post('/clock-in', async (req: Request, res: Response): Promise<
         productivityScore: 100,
         isCurrentlyActive: true,
         idleEpisodeStartedAt: null,
+        idleEpisodeAlertSent: false,
         status: isLate ? 'half_day' : 'present',
         lastSyncAt: now,
       });
@@ -1246,6 +1255,7 @@ attendanceRouter.post('/clock-in', async (req: Request, res: Response): Promise<
       // Re-activating or updating clockIn
       record.isCurrentlyActive = true;
       record.idleEpisodeStartedAt = null;
+      record.idleEpisodeAlertSent = false;
       record.lastSyncAt = now;
       if (computerId) record.computerId = computerId;
       if (isLate && record.status !== 'half_day') {
@@ -1325,6 +1335,7 @@ attendanceRouter.post('/clock-out', async (req: Request, res: Response): Promise
         productivityScore: 100,
         isCurrentlyActive: false,
         idleEpisodeStartedAt: null,
+        idleEpisodeAlertSent: false,
         status: 'half_day',
         lastSyncAt: now,
       });
@@ -1332,6 +1343,7 @@ attendanceRouter.post('/clock-out', async (req: Request, res: Response): Promise
       record.clockOut = now;
       record.isCurrentlyActive = false;
       record.idleEpisodeStartedAt = null;
+      record.idleEpisodeAlertSent = false;
       record.lastSyncAt = now;
       if (isEarly) {
         record.status = 'half_day';

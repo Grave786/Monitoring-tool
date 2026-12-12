@@ -26,9 +26,10 @@ def get_idle_duration_seconds() -> float:
 
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
+        kernel32.GetTickCount.restype = c_uint
 
         if user32.GetLastInputInfo(byref(lii)):
-            millis = kernel32.GetTickCount() - lii.dwTime
+            millis = (kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF
             return max(0.0, float(millis) / 1000.0)
     except Exception:
         pass

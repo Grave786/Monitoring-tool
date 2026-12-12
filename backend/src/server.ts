@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { startRetentionCron, stopRetentionCron } from './services/retention.service.js';
+import { startIdleAlertCron, stopIdleAlertCron } from './services/idleAlert.service.js';
 import { logger } from './utils/logger.js';
 async function bootstrap() {
   try {
@@ -12,6 +13,7 @@ async function bootstrap() {
 
     // Phase 14: Start automated data retention lifecycle daemon
     startRetentionCron();
+    startIdleAlertCron();
 
     const app = createApp();
 
@@ -24,6 +26,7 @@ async function bootstrap() {
     const shutdown = async (signal: string) => {
       logger.info(`Received ${signal}. Shutting down gracefully...`);
       stopRetentionCron();
+      stopIdleAlertCron();
       server.close(async () => {
         logger.info('HTTP server closed.');
         await disconnectDatabase();
