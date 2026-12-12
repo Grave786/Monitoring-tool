@@ -88,11 +88,6 @@ class DashboardFrame(ctk.CTkFrame):
         words = [w for w in local_part.replace(".", " ").replace("_", " ").replace("-", " ").split() if w]
         return " ".join(w.capitalize() for w in words) if words else "Employee"
 
-    def _format_policy_chip(self) -> str:
-        if self.monitoring_policy.monitoring_level == 2:
-            return "Level 2 · Screenshots on"
-        return "Level 1 · No screenshots"
-
     def _format_idle_chip(self) -> str:
         secs = max(1, int(round(self.idle_threshold)))
         if secs >= 60 and secs % 60 == 0:
@@ -105,7 +100,6 @@ class DashboardFrame(ctk.CTkFrame):
     def _update_footer_chips(self):
         if self._destroyed:
             return
-        self.policy_chip.configure(text=self._format_policy_chip())
         self.idle_chip.configure(text=self._format_idle_chip())
 
     def _update_connection_status(self, state: str):
@@ -295,7 +289,7 @@ class DashboardFrame(ctk.CTkFrame):
             font=ctk.CTkFont(*TYPOGRAPHY["body"]),
             text_color=THEME["text_primary"],
             anchor="w",
-            wraplength=560,
+            wraplength=480,
             justify="left",
         )
         self.feedback_label.pack(side="left", fill="x", expand=True, padx=SPACING["lg"], pady=SPACING["sm"])
@@ -397,7 +391,7 @@ class DashboardFrame(ctk.CTkFrame):
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
             text_color=THEME["text_secondary"],
             anchor="w",
-            wraplength=300,
+            wraplength=260,
             justify="left",
         )
         self.shift_sub_label.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["lg"]))
@@ -436,7 +430,7 @@ class DashboardFrame(ctk.CTkFrame):
             font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
             text_color=THEME["text_secondary"],
             anchor="w",
-            wraplength=300,
+            wraplength=260,
             justify="left",
         )
         self.att_sub_label.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["lg"]))
@@ -535,21 +529,9 @@ class DashboardFrame(ctk.CTkFrame):
         footer_strip.grid_columnconfigure(1, weight=1)
         footer_strip.grid_columnconfigure(2, weight=0)
 
-        # Left: compact policy & idle chips
+        # Left: compact idle chip
         left_chips = ctk.CTkFrame(footer_strip, fg_color="transparent")
         left_chips.grid(row=0, column=0, sticky="w")
-
-        self.policy_chip = ctk.CTkLabel(
-            left_chips,
-            text=self._format_policy_chip(),
-            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
-            text_color=THEME["text_secondary"],
-            fg_color=THEME["card_bg_elevated"],
-            corner_radius=RADIUS["sm"],
-            padx=8,
-            pady=2,
-        )
-        self.policy_chip.pack(side="left", padx=(0, SPACING["xs"]))
 
         self.idle_chip = ctk.CTkLabel(
             left_chips,
