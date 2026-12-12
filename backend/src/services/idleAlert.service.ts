@@ -4,7 +4,12 @@ import { Computer } from '../models/Computer.js';
 import { Notification } from '../models/Notification.js';
 import { Organisation } from '../models/Organisation.js';
 import { getOrganisationMembers } from '../utils/orgMembers.js';
-import { getIstDateString, getIstHoursAndMinutes, getServerNow } from '../utils/istTime.js';
+import {
+  getIstDateString,
+  getIstHoursAndMinutes,
+  getServerNow,
+  isInLunchWindow,
+} from '../utils/istTime.js';
 import { logger } from '../utils/logger.js';
 
 const HEARTBEAT_FRESHNESS_MS = 5 * 60 * 1000;
@@ -37,6 +42,7 @@ interface EvaluationStats {
   skippedNotIdleLongEnough: number;
   skippedAlreadyAlerted: number;
   skippedNoRecipients: number;
+  skippedLunchBreak: number;
   errors: number;
 }
 
@@ -50,6 +56,7 @@ function emptyStats(): EvaluationStats {
     skippedNotIdleLongEnough: 0,
     skippedAlreadyAlerted: 0,
     skippedNoRecipients: 0,
+    skippedLunchBreak: 0,
     errors: 0,
   };
 }
@@ -115,6 +122,11 @@ async function evaluateAttendanceRecord(
     return;
   }
 
+  if (isInLunchWindow(orgSettings, now)) {
+    stats.skippedLunchBreak += 1;
+    return;
+  }
+
   const fiveMinutesAgo = new Date(now.getTime() - HEARTBEAT_FRESHNESS_MS);
   const freshComputer = await Computer.findOne({
     organisationId: record.organisationId,
@@ -134,7 +146,18 @@ async function evaluateAttendanceRecord(
   const idleAlertExtraMinutes = Number(orgSettings.idleAlertExtraMinutes ?? 10);
   const alertLimitSeconds = idleThresholdSeconds + idleAlertExtraMinutes * 60;
 
-  const episodeStart = new Date(record.idleEpisodeStartedAt);
+  let episodeStart = new Date(record.idleEpisodeStartedAt);
+  if (orgSettings.lunchEnabled && orgSettings.lunchEnd) {
+    const todayIst = getIstDateString(now);
+    const lunchEndUtc = new Date(`${todayIst}T${orgSettings.lunchEnd}:00.000+05:30`);
+    if (
+      !Number.isNaN(lunchEndUtc.getTime()) &&
+      now.getTime() >= lunchEndUtc.getTime() &&
+      episodeStart.getTime() < lunchEndUtc.getTime()
+    ) {
+      episodeStart = lunchEndUtc;
+    }
+  }
   const idleSeconds = Math.max(0, Math.floor((now.getTime() - episodeStart.getTime()) / 1000));
 
   if (idleSeconds < alertLimitSeconds) {
@@ -222,7 +245,7 @@ export async function runIdleAlertEvaluation(): Promise<EvaluationStats> {
 
     if (candidateRecords.length === 0) {
       logger.info(
-        `IdleAlertEvaluator: checked=0 alerted=0 skipped={clockedOutOrActive:0,outsideShift:0,staleHeartbeat:0,notIdleLongEnough:0,alreadyAlerted:0,noRecipients:0} errors=0`
+        `IdleAlertEvaluator: checked=0 alerted=0 skipped={clockedOutOrActive:0,outsideShift:0,lunchBreak:0,staleHeartbeat:0,notIdleLongEnough:0,alreadyAlerted:0,noRecipients:0} errors=0`
       );
       return stats;
     }
@@ -249,7 +272,7 @@ export async function runIdleAlertEvaluation(): Promise<EvaluationStats> {
     }
 
     logger.info(
-      `IdleAlertEvaluator: checked=${stats.checked} alerted=${stats.alerted} skipped={clockedOutOrActive:${stats.skippedClockedOutOrActive},outsideShift:${stats.skippedOutsideShift},staleHeartbeat:${stats.skippedStaleHeartbeat},notIdleLongEnough:${stats.skippedNotIdleLongEnough},alreadyAlerted:${stats.skippedAlreadyAlerted},noRecipients:${stats.skippedNoRecipients}} errors=${stats.errors}`
+      `IdleAlertEvaluator: checked=${stats.checked} alerted=${stats.alerted} skipped={clockedOutOrActive:${stats.skippedClockedOutOrActive},outsideShift:${stats.skippedOutsideShift},lunchBreak:${stats.skippedLunchBreak},staleHeartbeat:${stats.skippedStaleHeartbeat},notIdleLongEnough:${stats.skippedNotIdleLongEnough},alreadyAlerted:${stats.skippedAlreadyAlerted},noRecipients:${stats.skippedNoRecipients}} errors=${stats.errors}`
     );
   } catch (err) {
     stats.errors += 1;

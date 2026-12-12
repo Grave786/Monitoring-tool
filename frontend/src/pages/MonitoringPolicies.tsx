@@ -21,6 +21,7 @@ import {
   Trash2,
   HardDrive,
   RefreshCw,
+  Coffee,
 } from 'lucide-react';
 
 export const MonitoringPoliciesPage: React.FC = () => {
@@ -40,6 +41,10 @@ export const MonitoringPoliciesPage: React.FC = () => {
   const [shiftEnd, setShiftEnd] = useState('19:00');
   const [lateAfter, setLateAfter] = useState('10:10');
   const [earlyBefore, setEarlyBefore] = useState('18:55');
+  const [lunchEnabled, setLunchEnabled] = useState(false);
+  const [lunchStart, setLunchStart] = useState('13:00');
+  const [lunchEnd, setLunchEnd] = useState('14:00');
+  const [lunchError, setLunchError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [purgeSuccessResult, setPurgeSuccessResult] = useState<PurgeResult | null>(null);
@@ -82,6 +87,10 @@ export const MonitoringPoliciesPage: React.FC = () => {
       setShiftEnd(org.settings.shiftEnd || '19:00');
       setLateAfter(org.settings.lateAfter || '10:10');
       setEarlyBefore(org.settings.earlyBefore || '18:55');
+      setLunchEnabled(Boolean(org.settings.lunchEnabled));
+      setLunchStart(org.settings.lunchStart || '13:00');
+      setLunchEnd(org.settings.lunchEnd || '14:00');
+      setLunchError(null);
     }
   }, [org]);
 
@@ -101,6 +110,9 @@ export const MonitoringPoliciesPage: React.FC = () => {
         shiftEnd,
         lateAfter,
         earlyBefore,
+        lunchEnabled,
+        lunchStart,
+        lunchEnd,
       }),
     onSuccess: () => {
       setSavedSuccess(true);
@@ -116,6 +128,7 @@ export const MonitoringPoliciesPage: React.FC = () => {
 
   const handleSave = () => {
     setSaveError(null);
+    setLunchError(null);
     const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
     if (!hhmm.test(shiftStart) || !hhmm.test(lateAfter) || !hhmm.test(earlyBefore) || !hhmm.test(shiftEnd)) {
       setSaveError('All shift timings must be valid 24-hour HH:mm times.');
@@ -130,6 +143,34 @@ export const MonitoringPoliciesPage: React.FC = () => {
     ) {
       setSaveError('Invalid shift timings: must satisfy Shift Start ≤ Late After < Early Before ≤ Shift End (overnight shifts are not supported).');
       return;
+    }
+    if (lunchEnabled) {
+      if (!hhmm.test(lunchStart) || !hhmm.test(lunchEnd)) {
+        const msg = 'Start and end times are required in 24-hour HH:mm format when lunch break is enabled.';
+        setLunchError(msg);
+        setSaveError(msg);
+        return;
+      }
+      const lStart = toMinutes(lunchStart);
+      const lEnd = toMinutes(lunchEnd);
+      if (lStart >= lEnd) {
+        const msg = 'Lunch start time must be earlier than lunch end time on the same day.';
+        setLunchError(msg);
+        setSaveError(msg);
+        return;
+      }
+      if (lEnd - lStart < 5) {
+        const msg = 'Lunch break must be at least 5 minutes long.';
+        setLunchError(msg);
+        setSaveError(msg);
+        return;
+      }
+      if (lStart < toMinutes(shiftStart) || lEnd > toMinutes(shiftEnd)) {
+        const msg = 'Lunch break must fall inside the configured shift window.';
+        setLunchError(msg);
+        setSaveError(msg);
+        return;
+      }
     }
     mutation.mutate();
   };
@@ -330,6 +371,72 @@ export const MonitoringPoliciesPage: React.FC = () => {
               />
             </div>
           </div>
+        </div>
+
+        {/* Lunch Break (IST) Card */}
+        <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-5 backdrop-blur-sm shadow-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <Coffee className="w-4 h-4 text-brand-400" />
+              Lunch Break
+            </h3>
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <span className="text-xs font-medium text-slate-300">
+                {lunchEnabled ? 'Enabled' : 'Disabled'}
+              </span>
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={lunchEnabled}
+                onChange={(e) => {
+                  setLunchEnabled(e.target.checked);
+                  setLunchError(null);
+                }}
+                className="sr-only peer"
+              />
+              <span className="w-9 h-5 rounded-full bg-slate-800 border border-slate-700 peer-checked:bg-brand-500 peer-checked:border-brand-400 relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-3.5 after:h-3.5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4 peer-disabled:opacity-50" />
+            </label>
+          </div>
+          <p className="text-[11px] text-slate-400 mb-4">
+            Idle time and idle alerts are ignored during lunch. Tracking continues.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Start Time (IST)</label>
+              <input
+                type="time"
+                disabled={!isAdmin || !lunchEnabled}
+                value={lunchStart}
+                onChange={(e) => {
+                  setLunchStart(e.target.value);
+                  setLunchError(null);
+                }}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500 disabled:opacity-50"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">End Time (IST)</label>
+              <input
+                type="time"
+                disabled={!isAdmin || !lunchEnabled}
+                value={lunchEnd}
+                onChange={(e) => {
+                  setLunchEnd(e.target.value);
+                  setLunchError(null);
+                }}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-brand-500 disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          {lunchError && (
+            <div className="mt-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center gap-2 text-xs text-red-300">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{lunchError}</span>
+            </div>
+          )}
         </div>
 
         {/* Phase 14: Data Retention & Storage Lifecycle Engine */}

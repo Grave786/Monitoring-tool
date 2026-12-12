@@ -30,7 +30,8 @@ class DashboardFrame(ctk.CTkFrame):
         idle_threshold: float,
         on_logout: Callable[[], None],
         shift_timings: Optional[Dict[str, str]] = None,
-        app_version: str = "1.0.2",
+        lunch_break: Optional[Dict[str, Any]] = None,
+        app_version: str = "1.0.4",
         **kwargs,
     ):
         super().__init__(master, fg_color=THEME["bg_dark"], **kwargs)
@@ -51,6 +52,13 @@ class DashboardFrame(ctk.CTkFrame):
         }
         if shift_timings:
             self.shift_timings.update(shift_timings)
+        self.lunch_break: Dict[str, Any] = {
+            "enabled": False,
+            "start": "13:00",
+            "end": "14:00",
+        }
+        if isinstance(lunch_break, dict):
+            self.lunch_break.update(lunch_break)
 
         # Attendance and runtime state
         self._destroyed = False
@@ -394,7 +402,18 @@ class DashboardFrame(ctk.CTkFrame):
             wraplength=260,
             justify="left",
         )
-        self.shift_sub_label.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["lg"]))
+        self.shift_sub_label.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["sm"]))
+
+        self.lunch_info_label = ctk.CTkLabel(
+            shift_card,
+            text="",
+            font=ctk.CTkFont(*TYPOGRAPHY["caption"]),
+            text_color=THEME["blue"],
+            anchor="w",
+            wraplength=260,
+            justify="left",
+        )
+        self._refresh_lunch_label()
 
         # Card 2: Attendance Status
         att_card = ctk.CTkFrame(
@@ -682,6 +701,61 @@ class DashboardFrame(ctk.CTkFrame):
         except Exception:
             return 0
 
+    def _is_valid_hhmm(self, hhmm: Any) -> bool:
+        if not isinstance(hhmm, str) or len(hhmm) != 5 or hhmm[2] != ":":
+            return False
+        try:
+            h, m = int(hhmm[:2]), int(hhmm[3:])
+            return 0 <= h <= 23 and 0 <= m <= 59
+        except Exception:
+            return False
+
+    def _is_in_lunch_window(self) -> bool:
+        if not self.lunch_break.get("enabled"):
+            return False
+        start_str = self.lunch_break.get("start")
+        end_str = self.lunch_break.get("end")
+        if not self._is_valid_hhmm(start_str) or not self._is_valid_hhmm(end_str):
+            return False
+        start_mins = self._to_minutes(start_str)
+        end_mins = self._to_minutes(end_str)
+        if start_mins >= end_mins:
+            return False
+        server_ist_now = self._get_server_ist_now()
+        if server_ist_now is None:
+            return False
+        now_mins = server_ist_now.hour * 60 + server_ist_now.minute
+        return start_mins <= now_mins < end_mins
+
+    def _refresh_lunch_label(self):
+        if self._destroyed:
+            return
+        enabled = bool(self.lunch_break.get("enabled"))
+        start_str = self.lunch_break.get("start")
+        end_str = self.lunch_break.get("end")
+        if enabled and self._is_valid_hhmm(start_str) and self._is_valid_hhmm(end_str) and self._to_minutes(start_str) < self._to_minutes(end_str):
+            start_12 = self._format_hhmm_12h(start_str)
+            end_12 = self._format_hhmm_12h(end_str)
+            self.lunch_info_label.configure(text=f"Lunch break: {start_12} to {end_12}")
+            if not self.lunch_info_label.winfo_manager():
+                self.lunch_info_label.pack(fill="x", padx=SPACING["lg"], pady=(0, SPACING["lg"]))
+        else:
+            if self.lunch_info_label.winfo_manager():
+                self.lunch_info_label.pack_forget()
+
+    def _apply_lunch_break(self, lunch_cfg: Optional[Dict[str, Any]]):
+        if not isinstance(lunch_cfg, dict):
+            return
+        self.lunch_break["enabled"] = bool(lunch_cfg.get("enabled", False))
+        if lunch_cfg.get("start"):
+            self.lunch_break["start"] = str(lunch_cfg["start"])
+        if lunch_cfg.get("end"):
+            self.lunch_break["end"] = str(lunch_cfg["end"])
+        self._refresh_lunch_label()
+        if self._is_in_lunch_window():
+            self._close_idle_warning_popup("lunch_break")
+            self.live_indicator.configure(text="● LUNCH BREAK", text_color=THEME["blue"])
+
     def _is_within_shift_window(self) -> bool:
         """Checks if current server IST time is within [shiftStart, shiftEnd]."""
         server_ist_now = self._get_server_ist_now()
@@ -821,6 +895,7 @@ class DashboardFrame(ctk.CTkFrame):
 
         self._sync_server_clock(res.get("serverTime"))
         self._apply_shift_timings(res.get("shiftTimings"))
+        self._apply_lunch_break(res.get("lunchBreak"))
 
         record = res.get("data")
         if not record:
@@ -1001,6 +1076,10 @@ class DashboardFrame(ctk.CTkFrame):
             self._close_idle_warning_popup("monitoring_inactive")
             return
 
+        if self._is_in_lunch_window():
+            self._close_idle_warning_popup("lunch_break")
+            return
+
         if level <= 0:
             self._close_idle_warning_popup("activity_resumed")
             return
@@ -1062,14 +1141,21 @@ class DashboardFrame(ctk.CTkFrame):
         def update_ui():
             if self._destroyed:
                 return
-            is_idle = bool(att_res.get("is_idle", False))
+            in_lunch = self._is_in_lunch_window()
+            is_idle = bool(att_res.get("is_idle", False)) and not in_lunch
             state_str = str(att_res.get("status", "ACTIVE"))
             self.is_workstation_idle = is_idle
 
-            self.live_indicator.configure(
-                text=f"● WORKSTATION {state_str}",
-                text_color=THEME["amber"] if is_idle else THEME["emerald"],
-            )
+            if in_lunch:
+                self.live_indicator.configure(
+                    text="● LUNCH BREAK",
+                    text_color=THEME["blue"],
+                )
+            else:
+                self.live_indicator.configure(
+                    text=f"● WORKSTATION {state_str}",
+                    text_color=THEME["amber"] if is_idle else THEME["emerald"],
+                )
             if self.is_monitoring:
                 if is_idle:
                     self.status_pill.configure(
@@ -1106,6 +1192,8 @@ class DashboardFrame(ctk.CTkFrame):
                 return
             if isinstance(settings_info.get("shiftTimings"), dict):
                 self._apply_shift_timings(settings_info["shiftTimings"])
+            if isinstance(settings_info.get("lunchBreak"), dict):
+                self._apply_lunch_break(settings_info["lunchBreak"])
             if "idleThresholdSeconds" in settings_info:
                 new_idle = float(settings_info["idleThresholdSeconds"])
                 self.idle_threshold = new_idle
@@ -1358,10 +1446,16 @@ class DashboardFrame(ctk.CTkFrame):
         self.action_hint.configure(
             text=f"Shift cutoff: Mark attendance before {late_12} for full day"
         )
-        self.live_indicator.configure(
-            text="● IDLE / PAUSED",
-            text_color=THEME["text_muted"],
-        )
+        if self._is_in_lunch_window():
+            self.live_indicator.configure(
+                text="● LUNCH BREAK",
+                text_color=THEME["blue"],
+            )
+        else:
+            self.live_indicator.configure(
+                text="● IDLE / PAUSED",
+                text_color=THEME["text_muted"],
+            )
         self._show_feedback("Monitoring stopped and attendance clocked out.", kind="success", auto_hide_ms=4000)
 
     def _handle_sign_out(self):

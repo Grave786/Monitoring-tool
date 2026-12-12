@@ -87,3 +87,74 @@ export function parseIstDateRange(
 export function escapeRegex(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+export interface LunchWindowSettings {
+  lunchEnabled?: boolean;
+  lunchStart?: string;
+  lunchEnd?: string;
+}
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function hhmmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+/**
+ * Returns true if the given server instant (IST) falls inside the configured [lunchStart, lunchEnd) window.
+ */
+export function isInLunchWindow(
+  settings: LunchWindowSettings | null | undefined,
+  nowIST: Date = new Date()
+): boolean {
+  if (!settings?.lunchEnabled) return false;
+  const start = settings.lunchStart || '';
+  const end = settings.lunchEnd || '';
+  if (!HHMM_RE.test(start) || !HHMM_RE.test(end)) return false;
+
+  const startMins = hhmmToMinutes(start);
+  const endMins = hhmmToMinutes(end);
+  if (startMins >= endMins) return false;
+
+  const { hours, minutes } = getIstHoursAndMinutes(nowIST);
+  const nowMins = hours * 60 + minutes;
+  return nowMins >= startMins && nowMins < endMins;
+}
+
+/**
+ * Computes the overlap in seconds between [intervalStart, intervalEnd] and the configured IST lunch window.
+ */
+export function computeLunchOverlapSeconds(
+  settings: LunchWindowSettings | null | undefined,
+  intervalStart: Date,
+  intervalEnd: Date
+): number {
+  if (!settings?.lunchEnabled) return 0;
+  const start = settings.lunchStart || '';
+  const end = settings.lunchEnd || '';
+  if (!HHMM_RE.test(start) || !HHMM_RE.test(end)) return 0;
+  if (hhmmToMinutes(start) >= hhmmToMinutes(end)) return 0;
+
+  const startMs = intervalStart.getTime();
+  const endMs = intervalEnd.getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return 0;
+
+  const candidateDates = new Set<string>([
+    getIstDateString(intervalStart),
+    getIstDateString(intervalEnd),
+  ]);
+
+  let overlapMs = 0;
+  for (const istDate of candidateDates) {
+    const lunchStartMs = new Date(`${istDate}T${start}:00.000+05:30`).getTime();
+    const lunchEndMs = new Date(`${istDate}T${end}:00.000+05:30`).getTime();
+    const lo = Math.max(startMs, lunchStartMs);
+    const hi = Math.min(endMs, lunchEndMs);
+    if (hi > lo) {
+      overlapMs += hi - lo;
+    }
+  }
+
+  return Math.floor(overlapMs / 1000);
+}

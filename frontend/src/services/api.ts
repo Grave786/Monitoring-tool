@@ -66,6 +66,9 @@ export interface OrganisationSettings {
   shiftEnd?: string;
   lateAfter?: string;
   earlyBefore?: string;
+  lunchEnabled?: boolean;
+  lunchStart?: string;
+  lunchEnd?: string;
   workHours?: {
     startTime: string;
     endTime: string;
@@ -232,6 +235,12 @@ export interface IdleNowEmployee {
 export interface IdleNowResponse {
   idleThresholdSeconds: number;
   extendedLimitSeconds: number;
+  lunchBreakActive?: boolean;
+  lunchBreak?: {
+    enabled: boolean;
+    start: string;
+    end: string;
+  };
   employees: IdleNowEmployee[];
 }
 

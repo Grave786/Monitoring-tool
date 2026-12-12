@@ -13,7 +13,7 @@ import { getOrganisationMembers } from '../utils/orgMembers.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requirePermission } from '../middlewares/rbac.middleware.js';
-import { getIstDateString, parseIstDateRange } from '../utils/istTime.js';
+import { getIstDateString, parseIstDateRange, isInLunchWindow } from '../utils/istTime.js';
 import { getPresignedScreenshotUrl, isSpacesObjectKey } from '../services/spaces.service.js';
 import { logger } from '../utils/logger.js';
 
@@ -418,6 +418,34 @@ dashboardRouter.get('/idle-now', async (req: Request, res: Response): Promise<vo
     const idleThresholdSeconds = org?.settings?.idleThresholdSeconds ?? 180;
     const extraMinutes = Number((org?.settings as any)?.idleAlertExtraMinutes ?? 10);
     const extendedLimitSeconds = idleThresholdSeconds + extraMinutes * 60;
+    const lunchBreakActive = isInLunchWindow(org?.settings, now);
+    const lunchBreak = {
+      enabled: Boolean(org?.settings?.lunchEnabled),
+      start: org?.settings?.lunchStart || '13:00',
+      end: org?.settings?.lunchEnd || '14:00',
+    };
+
+    if (lunchBreakActive) {
+      res.json({
+        success: true,
+        data: {
+          idleThresholdSeconds,
+          extendedLimitSeconds,
+          lunchBreakActive: true,
+          lunchBreak,
+          employees: [],
+        },
+      });
+      return;
+    }
+
+    const lunchEndUtc =
+      lunchBreak.enabled && lunchBreak.end
+        ? new Date(`${todayIst}T${lunchBreak.end}:00.000+05:30`)
+        : null;
+    const isAfterLunchEnd = Boolean(
+      lunchEndUtc && !Number.isNaN(lunchEndUtc.getTime()) && now.getTime() >= lunchEndUtc.getTime()
+    );
 
     const memberMap = new Map(members.map((m) => [m.id, m]));
     const computerByUser = new Map<string, { computerName: string; lastHeartbeatAt?: Date }>();
@@ -450,7 +478,10 @@ dashboardRouter.get('/idle-now', async (req: Request, res: Response): Promise<vo
       const comp = computerByUser.get(uid);
       if (!member || !comp || !rec.idleEpisodeStartedAt) continue;
 
-      const idleSinceDate = new Date(rec.idleEpisodeStartedAt);
+      let idleSinceDate = new Date(rec.idleEpisodeStartedAt);
+      if (isAfterLunchEnd && lunchEndUtc && idleSinceDate.getTime() < lunchEndUtc.getTime()) {
+        idleSinceDate = lunchEndUtc;
+      }
       const idleSeconds = Math.max(0, Math.floor((now.getTime() - idleSinceDate.getTime()) / 1000));
       if (idleSeconds < idleThresholdSeconds) continue;
 
@@ -475,6 +506,8 @@ dashboardRouter.get('/idle-now', async (req: Request, res: Response): Promise<vo
       data: {
         idleThresholdSeconds,
         extendedLimitSeconds,
+        lunchBreakActive: false,
+        lunchBreak,
         employees: idleEmployees,
       },
     });

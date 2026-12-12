@@ -272,6 +272,11 @@ agentRouter.post('/pair', async (req: Request, res: Response): Promise<void> => 
             lateAfter: targetOrg.settings?.lateAfter || '10:10',
             earlyBefore: targetOrg.settings?.earlyBefore || '18:55',
           },
+          lunchBreak: {
+            enabled: Boolean(targetOrg.settings?.lunchEnabled),
+            start: targetOrg.settings?.lunchStart || '13:00',
+            end: targetOrg.settings?.lunchEnd || '14:00',
+          },
         },
       },
     });
@@ -338,6 +343,11 @@ agentRouter.post('/heartbeat', authenticateDevice, async (req: Request, res: Res
             shiftEnd: org?.settings?.shiftEnd || '19:00',
             lateAfter: org?.settings?.lateAfter || '10:10',
             earlyBefore: org?.settings?.earlyBefore || '18:55',
+          },
+          lunchBreak: {
+            enabled: Boolean(org?.settings?.lunchEnabled),
+            start: org?.settings?.lunchStart || '13:00',
+            end: org?.settings?.lunchEnd || '14:00',
           },
         },
       },

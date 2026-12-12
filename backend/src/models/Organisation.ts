@@ -11,6 +11,9 @@ export interface IOrganisationSettings {
   shiftEnd: string;    // 24-hour HH:mm IST, e.g. "19:00"
   lateAfter: string;   // 24-hour HH:mm IST, e.g. "10:10"
   earlyBefore: string; // 24-hour HH:mm IST, e.g. "18:55"
+  lunchEnabled?: boolean;
+  lunchStart?: string; // 24-hour HH:mm IST, e.g. "13:00"
+  lunchEnd?: string;   // 24-hour HH:mm IST, e.g. "14:00"
   managerScope?: 'team' | 'all';
   workHours: {
     startTime: string; // e.g. "09:00"
@@ -159,6 +162,18 @@ const OrganisationSchema = new Schema<IOrganisation>(
         type: String,
         default: '18:55',
       },
+      lunchEnabled: {
+        type: Boolean,
+        default: false,
+      },
+      lunchStart: {
+        type: String,
+        default: '13:00',
+      },
+      lunchEnd: {
+        type: String,
+        default: '14:00',
+      },
       managerScope: {
         type: String,
         enum: ['team', 'all'],
@@ -233,6 +248,9 @@ export function normalizeOrganisationDoc(org: any): NormalizedOrganisation {
       shiftEnd: rawSettings.shiftEnd || '19:00',
       lateAfter: rawSettings.lateAfter || '10:10',
       earlyBefore: rawSettings.earlyBefore || '18:55',
+      lunchEnabled: Boolean(rawSettings.lunchEnabled),
+      lunchStart: rawSettings.lunchStart || '13:00',
+      lunchEnd: rawSettings.lunchEnd || '14:00',
       managerScope: rawSettings.managerScope || 'team',
       workHours: {
         startTime: rawSettings.workHours?.startTime || '09:00',

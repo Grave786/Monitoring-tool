@@ -68,6 +68,9 @@ const updateSettingsSchema = z.object({
     shiftEnd: z.string().regex(hhmmRegex, 'shiftEnd must be 24-hour HH:mm').optional(),
     lateAfter: z.string().regex(hhmmRegex, 'lateAfter must be 24-hour HH:mm').optional(),
     earlyBefore: z.string().regex(hhmmRegex, 'earlyBefore must be 24-hour HH:mm').optional(),
+    lunchEnabled: z.boolean().optional(),
+    lunchStart: z.string().regex(hhmmRegex, 'lunchStart must be 24-hour HH:mm').optional(),
+    lunchEnd: z.string().regex(hhmmRegex, 'lunchEnd must be 24-hour HH:mm').optional(),
     workHours: z.object({
       startTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
       endTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
@@ -113,6 +116,9 @@ organisationRouter.patch('/current', requirePermission('settings.update'), async
       const nextLateAfter = parsed.data.settings.lateAfter ?? org.settings.lateAfter ?? '10:10';
       const nextEarlyBefore = parsed.data.settings.earlyBefore ?? org.settings.earlyBefore ?? '18:55';
       const nextShiftEnd = parsed.data.settings.shiftEnd ?? org.settings.shiftEnd ?? '19:00';
+      const nextLunchEnabled = parsed.data.settings.lunchEnabled ?? Boolean(org.settings.lunchEnabled);
+      const nextLunchStart = parsed.data.settings.lunchStart ?? org.settings.lunchStart ?? '13:00';
+      const nextLunchEnd = parsed.data.settings.lunchEnd ?? org.settings.lunchEnd ?? '14:00';
 
       if (
         !(
@@ -129,6 +135,43 @@ organisationRouter.patch('/current', requirePermission('settings.update'), async
         return;
       }
 
+      if (nextLunchEnabled) {
+        if (!hhmmRegex.test(nextLunchStart) || !hhmmRegex.test(nextLunchEnd)) {
+          res.status(400).json({
+            success: false,
+            message: 'Lunch start and end times are required in 24-hour HH:mm format when lunch break is enabled.',
+            errorCode: 'INVALID_LUNCH_WINDOW',
+          });
+          return;
+        }
+        const lunchStartMins = toMinutes(nextLunchStart);
+        const lunchEndMins = toMinutes(nextLunchEnd);
+        if (lunchStartMins >= lunchEndMins) {
+          res.status(400).json({
+            success: false,
+            message: 'Lunch start time must be earlier than lunch end time on the same day.',
+            errorCode: 'INVALID_LUNCH_WINDOW',
+          });
+          return;
+        }
+        if (lunchEndMins - lunchStartMins < 5) {
+          res.status(400).json({
+            success: false,
+            message: 'Lunch break must be at least 5 minutes long.',
+            errorCode: 'INVALID_LUNCH_WINDOW',
+          });
+          return;
+        }
+        if (lunchStartMins < toMinutes(nextShiftStart) || lunchEndMins > toMinutes(nextShiftEnd)) {
+          res.status(400).json({
+            success: false,
+            message: 'Lunch break must fall inside the configured shift window.',
+            errorCode: 'INVALID_LUNCH_WINDOW',
+          });
+          return;
+        }
+      }
+
       const existingSettings =
         typeof (org.settings as any)?.toObject === 'function'
           ? (org.settings as any).toObject()
@@ -141,6 +184,9 @@ organisationRouter.patch('/current', requirePermission('settings.update'), async
         shiftEnd: nextShiftEnd,
         lateAfter: nextLateAfter,
         earlyBefore: nextEarlyBefore,
+        lunchEnabled: nextLunchEnabled,
+        lunchStart: nextLunchStart,
+        lunchEnd: nextLunchEnd,
         workHours: {
           ...(existingSettings.workHours || {}),
           ...(parsed.data.settings.workHours || {}),

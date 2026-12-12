@@ -75,6 +75,15 @@ function formatIstTime12h(iso?: string): string {
   }).format(dt);
 }
 
+function formatHhmm12h(hhmm?: string): string {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return hhmm || '';
+  const [hStr, mStr] = hhmm.split(':');
+  const h = parseInt(hStr, 10);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${mStr} ${suffix}`;
+}
+
 const SectionSkeleton: React.FC<{ rows?: number }> = ({ rows = 4 }) => (
   <div className="space-y-3 animate-pulse" aria-busy="true" aria-label="Loading section">
     {Array.from({ length: rows }).map((_, i) => (
@@ -574,6 +583,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
 
           {idleNowLoading ? (
             <SectionSkeleton rows={3} />
+          ) : idleNowData?.lunchBreakActive ? (
+            <div className="py-8 text-center text-xs text-slate-300 space-y-1">
+              <p className="font-medium text-brand-300">
+                Lunch break in progress ({formatHhmm12h(idleNowData.lunchBreak?.start)} to{' '}
+                {formatHhmm12h(idleNowData.lunchBreak?.end)})
+              </p>
+              <p className="text-slate-400">No one is idle right now</p>
+            </div>
           ) : (idleNowData?.employees?.length ?? 0) === 0 ? (
             <div className="py-8 text-center text-xs text-slate-400">
               No one is idle right now

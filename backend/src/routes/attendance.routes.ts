@@ -13,7 +13,14 @@ import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { requirePermission, resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { logger } from '../utils/logger.js';
-import { getServerNow, getIstDateString, getIstHoursAndMinutes, parseIstDateRange } from '../utils/istTime.js';
+import {
+  getServerNow,
+  getIstDateString,
+  getIstHoursAndMinutes,
+  parseIstDateRange,
+  isInLunchWindow,
+  computeLunchOverlapSeconds,
+} from '../utils/istTime.js';
 import { evaluateExtendedIdleForRecord } from '../services/idleAlert.service.js';
 
 export const attendanceRouter = Router();
@@ -28,19 +35,36 @@ interface ShiftTimings {
   earlyBefore: string;
 }
 
+interface OrgAttendanceConfig {
+  shiftTimings: ShiftTimings;
+  lunchEnabled: boolean;
+  lunchStart: string;
+  lunchEnd: string;
+}
+
 function toMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
 }
 
-async function getOrgShiftTimings(orgId: string): Promise<ShiftTimings> {
+async function getOrgAttendanceConfig(orgId: string): Promise<OrgAttendanceConfig> {
   const org = await Organisation.findById(orgId).select('settings').lean();
   return {
-    shiftStart: org?.settings?.shiftStart || '10:00',
-    shiftEnd: org?.settings?.shiftEnd || '19:00',
-    lateAfter: org?.settings?.lateAfter || '10:10',
-    earlyBefore: org?.settings?.earlyBefore || '18:55',
+    shiftTimings: {
+      shiftStart: org?.settings?.shiftStart || '10:00',
+      shiftEnd: org?.settings?.shiftEnd || '19:00',
+      lateAfter: org?.settings?.lateAfter || '10:10',
+      earlyBefore: org?.settings?.earlyBefore || '18:55',
+    },
+    lunchEnabled: Boolean(org?.settings?.lunchEnabled),
+    lunchStart: org?.settings?.lunchStart || '13:00',
+    lunchEnd: org?.settings?.lunchEnd || '14:00',
   };
+}
+
+async function getOrgShiftTimings(orgId: string): Promise<ShiftTimings> {
+  const cfg = await getOrgAttendanceConfig(orgId);
+  return cfg.shiftTimings;
 }
 
 const syncAttendanceSchema = z.object({
@@ -146,11 +170,22 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
     const todayDate = getIstDateString(now);
     const { hours, minutes } = getIstHoursAndMinutes(now);
     const nowMinutes = hours * 60 + minutes;
-    const shiftTimings = await getOrgShiftTimings(orgId);
+    const orgCfg = await getOrgAttendanceConfig(orgId);
+    const shiftTimings = orgCfg.shiftTimings;
     const isWithinShift =
       nowMinutes >= toMinutes(shiftTimings.shiftStart) &&
       nowMinutes <= toMinutes(shiftTimings.shiftEnd);
     const effectiveActiveSeconds = isWithinShift ? activeSeconds : 0;
+
+    const inLunch = isInLunchWindow(orgCfg, now);
+    const sliceStart = new Date(now.getTime() - idleSeconds * 1000);
+    const lunchOverlapSeconds = computeLunchOverlapSeconds(orgCfg, sliceStart, now);
+    const effectiveIdleSeconds = Math.max(0, idleSeconds - lunchOverlapSeconds);
+
+    const lunchEndUtc = orgCfg.lunchEnabled
+      ? new Date(`${todayDate}T${orgCfg.lunchEnd}:00.000+05:30`)
+      : null;
+    const isAfterLunchEnd = Boolean(lunchEndUtc && now.getTime() >= lunchEndUtc.getTime());
 
     let record = await Attendance.findOne({
       organisationId: orgId,
@@ -159,6 +194,12 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
     });
 
     if (!record) {
+      const initialEpisodeStart =
+        inLunch || !isIdle
+          ? null
+          : isAfterLunchEnd && lunchOverlapSeconds > 0 && lunchEndUtc
+          ? lunchEndUtc
+          : now;
       record = new Attendance({
         organisationId: orgId,
         userId: targetUserId,
@@ -167,24 +208,38 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
         clockIn: now,
         clockOut: now,
         totalActiveSeconds: effectiveActiveSeconds,
-        totalIdleSeconds: idleSeconds,
-        totalWorkSeconds: effectiveActiveSeconds + idleSeconds,
-        productivityScore: effectiveActiveSeconds + idleSeconds > 0 ? Math.round((effectiveActiveSeconds / (effectiveActiveSeconds + idleSeconds)) * 100) : 100,
-        isCurrentlyActive: !isIdle,
-        idleEpisodeStartedAt: isIdle ? now : null,
+        totalIdleSeconds: effectiveIdleSeconds,
+        totalWorkSeconds: effectiveActiveSeconds + effectiveIdleSeconds,
+        productivityScore:
+          effectiveActiveSeconds + effectiveIdleSeconds > 0
+            ? Math.round((effectiveActiveSeconds / (effectiveActiveSeconds + effectiveIdleSeconds)) * 100)
+            : 100,
+        isCurrentlyActive: inLunch ? true : !isIdle,
+        idleEpisodeStartedAt: initialEpisodeStart,
         idleEpisodeAlertSent: false,
         status: 'present',
         lastSyncAt: now,
       });
     } else {
       record.totalActiveSeconds += effectiveActiveSeconds;
-      record.totalIdleSeconds += idleSeconds;
+      record.totalIdleSeconds += effectiveIdleSeconds;
       record.totalWorkSeconds = record.totalActiveSeconds + record.totalIdleSeconds;
       record.clockOut = now;
-      record.isCurrentlyActive = !isIdle;
-      if (isIdle) {
+      record.isCurrentlyActive = inLunch ? true : !isIdle;
+      if (inLunch) {
+        record.idleEpisodeStartedAt = null;
+        record.idleEpisodeAlertSent = false;
+      } else if (isIdle) {
         if (!record.idleEpisodeStartedAt) {
-          record.idleEpisodeStartedAt = now;
+          record.idleEpisodeStartedAt =
+            isAfterLunchEnd && lunchOverlapSeconds > 0 && lunchEndUtc ? lunchEndUtc : now;
+          record.idleEpisodeAlertSent = false;
+        } else if (
+          isAfterLunchEnd &&
+          lunchEndUtc &&
+          new Date(record.idleEpisodeStartedAt).getTime() < lunchEndUtc.getTime()
+        ) {
+          record.idleEpisodeStartedAt = lunchEndUtc;
           record.idleEpisodeAlertSent = false;
         }
       } else {
@@ -204,7 +259,7 @@ attendanceRouter.post('/sync', async (req: Request, res: Response): Promise<void
 
     await record.save();
 
-    if (isIdle) {
+    if (isIdle && !inLunch) {
       void evaluateExtendedIdleForRecord(record);
     }
 
@@ -1397,19 +1452,24 @@ attendanceRouter.get('/my-today', async (req: Request, res: Response): Promise<v
 
     const now = getServerNow();
     const todayDate = getIstDateString(now);
-    const [record, shiftTimings] = await Promise.all([
+    const [record, orgCfg] = await Promise.all([
       Attendance.findOne({
         organisationId: orgId,
         userId,
         date: todayDate,
       }),
-      getOrgShiftTimings(orgId),
+      getOrgAttendanceConfig(orgId),
     ]);
 
     res.json({
       success: true,
       serverTime: now.toISOString(),
-      shiftTimings,
+      shiftTimings: orgCfg.shiftTimings,
+      lunchBreak: {
+        enabled: orgCfg.lunchEnabled,
+        start: orgCfg.lunchStart,
+        end: orgCfg.lunchEnd,
+      },
       data: record
         ? {
             id: record._id,

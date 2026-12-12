@@ -64,6 +64,11 @@ class AgentApp(ctk.CTk):
             "lateAfter": "10:10",
             "earlyBefore": "18:55",
         }
+        self.lunch_break: Dict[str, Any] = {
+            "enabled": False,
+            "start": "13:00",
+            "end": "14:00",
+        }
 
         # Frame container
         self.current_frame: Optional[ctk.CTkFrame] = None
@@ -231,6 +236,8 @@ class AgentApp(ctk.CTk):
             screenshot_interval = int(settings_info.get("screenshotIntervalSeconds", 300))
             if isinstance(settings_info.get("shiftTimings"), dict):
                 self.shift_timings.update(settings_info["shiftTimings"])
+            if isinstance(settings_info.get("lunchBreak"), dict):
+                self.lunch_break.update(settings_info["lunchBreak"])
             level_int = 2 if policy_str == "level_2" else 1
 
             self.monitoring_policy = MonitoringPolicy(
@@ -285,6 +292,7 @@ class AgentApp(ctk.CTk):
             monitoring_policy=self.monitoring_policy,
             idle_threshold=self.idle_threshold,
             shift_timings=self.shift_timings,
+            lunch_break=self.lunch_break,
             app_version=self.settings.agent_version,
             on_logout=self._on_logout,
         )
