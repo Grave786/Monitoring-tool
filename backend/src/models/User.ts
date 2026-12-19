@@ -8,7 +8,10 @@ export interface IUser extends Document {
   organisationId: Types.ObjectId | null;
   name: string;
   email: string;
-  passwordHash: string;
+  emp_id?: string;
+  passwordHash?: string;
+  authSource: 'local' | 'hrms';
+  hrmsEmployeeId?: Types.ObjectId | null;
   role: UserRole;
   department?: string;
   designation?: string;
@@ -60,9 +63,26 @@ const UserSchema = new Schema<IUser>(
       trim: true,
       maxlength: 120,
     },
+    emp_id: {
+      type: String,
+      trim: true,
+    },
     passwordHash: {
       type: String,
-      required: true,
+      required: function (this: IUser) {
+        return this.authSource !== 'hrms';
+      },
+    },
+    authSource: {
+      type: String,
+      enum: ['local', 'hrms'],
+      default: 'local',
+      index: true,
+    },
+    hrmsEmployeeId: {
+      type: Schema.Types.ObjectId,
+      default: null,
+      index: true,
     },
     role: {
       type: String,
@@ -143,6 +163,7 @@ UserSchema.pre('save', async function () {
 
 // Helper method to compare password
 UserSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
+  if (!this.passwordHash) return false;
   return bcrypt.compare(candidatePassword, this.passwordHash);
 };
 

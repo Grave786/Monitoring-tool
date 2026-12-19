@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { Organisation, normalizeOrganisationDoc } from '../models/Organisation.js';
 import { User } from '../models/User.js';
@@ -11,8 +12,14 @@ import { Attendance } from '../models/Attendance.js';
 import { authenticateUser } from '../middlewares/auth.middleware.js';
 import { tenantGuard } from '../middlewares/tenantGuard.middleware.js';
 import { resolveRequestPermissions } from '../middlewares/rbac.middleware.js';
-import { authRateLimiter, createRateLimiter } from '../middlewares/rateLimiter.js';
+import { authRateLimiter, createRateLimiter, emailIpAuthRateLimiter } from '../middlewares/rateLimiter.js';
 import { env } from '../config/env.js';
+import {
+  findEmployeeByEmail,
+  findEmployeeStatusById,
+  HrmsUnavailableError,
+} from '../config/hrmsReader.js';
+import { checkLoginLockout, clearLoginLockout, recordLoginFailure } from '../models/LoginLockout.js';
 import { PLATFORM_ROLE, isPlatformRole } from '../config/roles.js';
 import {
   Permission,
@@ -282,8 +289,246 @@ async function authenticateLegacyEmployee(
   });
 }
 
+const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$.{53}$/;
+
+function logLoginRefusal(reasonCode: string, detail?: string): void {
+  logger.warn(detail ? `AUTH_REFUSED reason=${reasonCode} ${detail}` : `AUTH_REFUSED reason=${reasonCode}`);
+}
+
+async function authenticateViaHrms(params: {
+  normalizedEmail: string;
+  password: string;
+  targetOrgDoc: any;
+  clientIp: string;
+  req: Request;
+  res: Response;
+}): Promise<void> {
+  const { normalizedEmail, password, targetOrgDoc, clientIp, req, res } = params;
+
+  let lookup;
+  try {
+    lookup = await findEmployeeByEmail(normalizedEmail);
+  } catch (err) {
+    if (err instanceof HrmsUnavailableError) {
+      logLoginRefusal('HRMS_UNAVAILABLE');
+      res.status(503).json({
+        success: false,
+        message: 'Authentication service is temporarily unavailable. Please try again shortly.',
+        errorCode: 'HRMS_UNAVAILABLE',
+      });
+      return;
+    }
+    throw err;
+  }
+
+  if (lookup.duplicateCount > 1) {
+    logLoginRefusal('HRMS_DUPLICATE_EMAIL', `count=${lookup.duplicateCount}`);
+    await recordLoginFailure(normalizedEmail, clientIp);
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  const hrmsEmp = lookup.employee;
+  if (!hrmsEmp) {
+    logLoginRefusal('HRMS_NOT_FOUND');
+    await recordLoginFailure(normalizedEmail, clientIp);
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  const hrmsStatus = String(hrmsEmp.status || '').trim().toLowerCase();
+  if (hrmsStatus !== 'active') {
+    logLoginRefusal('HRMS_INACTIVE');
+    await recordLoginFailure(normalizedEmail, clientIp);
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  if (!BCRYPT_HASH_RE.test(hrmsEmp.password)) {
+    logLoginRefusal('HRMS_HASH_INVALID');
+    await recordLoginFailure(normalizedEmail, clientIp);
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  const isPasswordValid = await bcrypt.compare(password, hrmsEmp.password);
+  if (!isPasswordValid) {
+    logLoginRefusal('PASSWORD_MISMATCH');
+    await recordLoginFailure(normalizedEmail, clientIp);
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  const rawOrgKey = String(hrmsEmp.org_id || '').trim();
+  const orgOrClauses: Record<string, unknown>[] = rawOrgKey
+    ? [
+        { org_id: { $regex: `^\\s*${escapeRegex(rawOrgKey)}\\s*$`, $options: 'i' } },
+        { slug: rawOrgKey.toLowerCase() },
+        { org_name: { $regex: `^\\s*${escapeRegex(rawOrgKey)}\\s*$`, $options: 'i' } },
+        { name: { $regex: `^\\s*${escapeRegex(rawOrgKey)}\\s*$`, $options: 'i' } },
+      ]
+    : [];
+  if (rawOrgKey && mongoose.Types.ObjectId.isValid(rawOrgKey)) {
+    orgOrClauses.push({ _id: new mongoose.Types.ObjectId(rawOrgKey) });
+  }
+  const org = orgOrClauses.length > 0 ? await Organisation.findOne({ $or: orgOrClauses }) : null;
+
+  if (!org) {
+    logLoginRefusal('ORG_NOT_MAPPED', `org_id=${rawOrgKey || 'EMPTY'}`);
+    res.status(403).json({
+      success: false,
+      message: 'Organisation is suspended or unavailable.',
+      errorCode: 'ORGANISATION_SUSPENDED',
+    });
+    return;
+  }
+
+  if (
+    org.status === 'suspended' ||
+    (targetOrgDoc && String(org._id) !== String(targetOrgDoc._id))
+  ) {
+    logLoginRefusal('ORG_SUSPENDED', `org_id=${rawOrgKey}`);
+    res.status(403).json({
+      success: false,
+      message: 'Organisation is suspended or unavailable.',
+      errorCode: 'ORGANISATION_SUSPENDED',
+    });
+    return;
+  }
+
+  const existingById = await User.findById(hrmsEmp._id).select('role authSource passwordHash').lean();
+  if (
+    existingById &&
+    (isPlatformRole(existingById.role) ||
+      (existingById.authSource === 'local' && Boolean(existingById.passwordHash)))
+  ) {
+    logLoginRefusal('LOCAL_ACCOUNT_BLOCKED');
+    await recordLoginFailure(normalizedEmail, clientIp);
+    res.status(401).json({
+      success: false,
+      message: 'Invalid email or password.',
+      errorCode: 'INVALID_CREDENTIALS',
+    });
+    return;
+  }
+
+  const displayName =
+    hrmsEmp.name ||
+    [hrmsEmp.first_name, hrmsEmp.last_name].filter(Boolean).join(' ').trim() ||
+    normalizedEmail;
+
+  const managerObjectId =
+    hrmsEmp.manager_id && mongoose.Types.ObjectId.isValid(String(hrmsEmp.manager_id))
+      ? new mongoose.Types.ObjectId(String(hrmsEmp.manager_id))
+      : undefined;
+
+  const userDoc = await User.findOneAndUpdate(
+    { _id: hrmsEmp._id },
+    {
+      $set: {
+        organisationId: org._id,
+        name: displayName,
+        email: normalizedEmail,
+        emp_id: hrmsEmp.emp_id,
+        authSource: 'hrms',
+        hrmsEmployeeId: hrmsEmp._id,
+        status: 'active',
+        isActive: true,
+        lastLoginAt: new Date(),
+        ...(managerObjectId ? { managerId: managerObjectId } : {}),
+      },
+      $setOnInsert: {
+        role: 'employee',
+      },
+      $unset: {
+        password: '',
+        passwordHash: '',
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+
+  await clearLoginLockout(normalizedEmail, clientIp);
+
+  const safeRole = isPlatformRole(userDoc.role) ? 'employee' : userDoc.role;
+  const managerScope = org.settings?.managerScope === 'all' ? 'all' : 'team';
+  const customRole = await Role.findOne({
+    organisationId: org._id,
+    normalizedName: safeRole.trim().toLowerCase(),
+  })
+    .select('permissions CrmPermissions')
+    .lean();
+  const rolePermsInput = customRole
+    ? [...(customRole.permissions || []), ...((customRole.CrmPermissions as string[] | undefined) || [])]
+    : undefined;
+  const permissions = resolveEffectivePermissions(safeRole, rolePermsInput, managerScope);
+
+  const tokens = generateTokenPair({
+    userId: userDoc._id.toString(),
+    organisationId: org._id.toString(),
+    role: safeRole,
+    email: normalizedEmail,
+  });
+
+  logAuditEvent({
+    organisationId: org._id,
+    userId: userDoc._id,
+    actorName: userDoc.name,
+    actorEmail: userDoc.email,
+    action: 'AUTH_LOGIN_SUCCESS',
+    category: 'authentication',
+    severity: 'info',
+    resourceType: 'User',
+    resourceId: userDoc._id.toString(),
+    description: `Successful HRMS authentication for ${userDoc.name} (${safeRole})`,
+    req,
+  });
+
+  res.json({
+    success: true,
+    message: 'Login successful.',
+    data: {
+      tokens,
+      user: {
+        id: userDoc._id,
+        emp_id: userDoc.emp_id,
+        name: userDoc.name,
+        email: userDoc.email,
+        role: safeRole,
+        authSource: 'hrms',
+        department: userDoc.department,
+        designation: userDoc.designation,
+        mustChangePassword: false,
+        permissions,
+      },
+      organisation: normalizeOrganisationDoc(org),
+      permissions,
+    },
+  });
+}
+
 // POST /login
-authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): Promise<void> => {
+authRouter.post('/login', authRateLimiter, emailIpAuthRateLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -296,6 +541,18 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
     }
 
     const { email, password, organisationSlug } = parsed.data;
+    const normalizedEmail = email.trim().toLowerCase();
+    const clientIp = extractClientIp(req);
+
+    if (await checkLoginLockout(normalizedEmail, clientIp)) {
+      logLoginRefusal('LOCKED_OUT');
+      res.status(429).json({
+        success: false,
+        message: 'Too many failed login attempts. Please try again later.',
+        errorCode: 'TOO_MANY_ATTEMPTS',
+      });
+      return;
+    }
 
     let targetOrgId;
     let targetOrgDoc: any = null;
@@ -316,12 +573,32 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
       targetOrgDoc = org;
     }
 
-    const query: Record<string, unknown> = { email: email.toLowerCase() };
+    const query: Record<string, unknown> = { email: normalizedEmail };
     if (targetOrgId) {
       query.organisationId = targetOrgId;
     }
 
     const user = await User.findOne(query);
+    if (env.HRMS_AUTH_ENABLED) {
+      const isLocalAccount =
+        Boolean(user) &&
+        (isPlatformRole(user!.role) || (user!.authSource === 'local' && Boolean(user!.passwordHash)));
+
+      if (!isLocalAccount) {
+        await authenticateViaHrms({
+          normalizedEmail,
+          password,
+          targetOrgDoc,
+          clientIp,
+          req,
+          res,
+        });
+        return;
+      }
+    } else if (!user) {
+      logLoginRefusal('HRMS_DISABLED');
+    }
+
     if (!user) {
       // Fallback: Authenticate against legacy employees collection (case-insensitive email)
       const empQuery: Record<string, unknown> = {
@@ -366,6 +643,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
         (normalizedStatus === '' && user.isActive === true));
 
     if (!isAccountAllowed) {
+      logLoginRefusal('LOCAL_ACCOUNT_BLOCKED');
       logAuditEvent({
         organisationId: user.organisationId ?? undefined,
         userId: user._id,
@@ -410,6 +688,8 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
+      logLoginRefusal('PASSWORD_MISMATCH');
+      await recordLoginFailure(normalizedEmail, clientIp);
       logAuditEvent({
         organisationId: user.organisationId ?? undefined,
         userId: user._id,
@@ -433,6 +713,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
 
     // Platform super_admin login (no organisationId)
     if (isPlatformRole(user.role)) {
+      await clearLoginLockout(normalizedEmail, clientIp);
       user.lastLoginAt = new Date();
       await user.save();
 
@@ -468,6 +749,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
             name: user.name,
             email: user.email,
             role: user.role,
+            authSource: user.authSource || 'local',
             department: user.department,
             designation: user.designation,
             mustChangePassword: Boolean(user.mustChangePassword),
@@ -492,6 +774,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
     }
 
     // Update last login
+    await clearLoginLockout(normalizedEmail, clientIp);
     user.lastLoginAt = new Date();
     await user.save();
 
@@ -530,6 +813,7 @@ authRouter.post('/login', authRateLimiter, async (req: Request, res: Response): 
           name: user.name,
           email: user.email,
           role: user.role,
+          authSource: user.authSource || 'local',
           department: user.department,
           designation: user.designation,
           mustChangePassword: Boolean(user.mustChangePassword),
@@ -687,7 +971,8 @@ authRouter.post('/logout', logoutRateLimiter, async (req: Request, res: Response
 authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Promise<void> => {
   try {
     const user = await User.findById(req.user?.userId).select('-password -previewPassword');
-    if (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId))) {
+    const isHrmsLinkedMe = env.HRMS_AUTH_ENABLED && user?.authSource === 'hrms';
+    if (!isHrmsLinkedMe && (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId)))) {
       if (user) {
         const userNormStatus = String(user.status || '').trim().toLowerCase();
         const userAllowed =
@@ -785,6 +1070,7 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
             name: user.name,
             email: user.email,
             role: user.role,
+            authSource: user.authSource || 'local',
             department: user.department,
             designation: user.designation,
             status: user.status,
@@ -820,6 +1106,7 @@ authRouter.get('/me', authenticateUser, async (req: Request, res: Response): Pro
           name: user.name,
           email: user.email,
           role: user.role,
+          authSource: user.authSource || 'local',
           department: user.department,
           designation: user.designation,
           status: user.status,
@@ -925,6 +1212,7 @@ authRouter.patch('/me', authenticateUser, tenantGuard, async (req: Request, res:
           name: user.name,
           email: user.email,
           role: user.role,
+          authSource: user.authSource || 'local',
           department: user.department,
           designation: user.designation,
           status: user.status,
@@ -981,6 +1269,18 @@ authRouter.post(
           errorCode: 'PASSWORD_UNCHANGED',
         });
         return;
+      }
+
+      if (!isSuperAdmin) {
+        const callerDoc = await User.findById(req.user?.userId).select('authSource').lean();
+        if (callerDoc?.authSource === 'hrms') {
+          res.status(403).json({
+            success: false,
+            message: 'Password is managed in HRMS.',
+            errorCode: 'PASSWORD_MANAGED_IN_HRMS',
+          });
+          return;
+        }
       }
 
       if (isSuperAdmin) {
@@ -1188,6 +1488,56 @@ authRouter.post('/refresh', async (req: Request, res: Response): Promise<void> =
       return;
     }
     const user = await User.findById(payload.userId);
+    if (env.HRMS_AUTH_ENABLED && user?.authSource === 'hrms') {
+      let hrmsStatus;
+      try {
+        hrmsStatus = await findEmployeeStatusById(user.hrmsEmployeeId || user._id);
+      } catch (err) {
+        if (err instanceof HrmsUnavailableError) {
+          res.status(503).json({
+            success: false,
+            message: 'Authentication service is temporarily unavailable. Please try again shortly.',
+            errorCode: 'HRMS_UNAVAILABLE',
+          });
+          return;
+        }
+        throw err;
+      }
+
+      if (!hrmsStatus || String(hrmsStatus.status || '').trim().toLowerCase() !== 'active' || user.status !== 'active') {
+        res.status(401).json({
+          success: false,
+          message: 'Invalid session or deactivated user.',
+          errorCode: 'USER_INVALID',
+        });
+        return;
+      }
+
+      const org = user.organisationId ? await Organisation.findById(user.organisationId).select('status').lean() : null;
+      if (!org || org.status === 'suspended') {
+        res.status(403).json({
+          success: false,
+          message: 'Organisation is suspended or unavailable.',
+          errorCode: 'ORGANISATION_SUSPENDED',
+        });
+        return;
+      }
+
+      const tokens = generateTokenPair({
+        userId: user._id.toString(),
+        organisationId: user.organisationId ? user.organisationId.toString() : null,
+        role: user.role,
+        email: user.email,
+      });
+
+      res.json({
+        success: true,
+        message: 'Tokens refreshed successfully.',
+        data: { tokens },
+      });
+      return;
+    }
+
     if (!user || (!isPlatformRole(user.role) && (!user.passwordHash || !user.organisationId))) {
       if (user) {
         const userNormStatus = String(user.status || '').trim().toLowerCase();

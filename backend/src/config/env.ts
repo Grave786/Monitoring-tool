@@ -7,6 +7,16 @@ const envSchema = z.object({
   PORT: z.string().default('5000').transform((val) => parseInt(val, 10)),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/monitoring_platform'),
+  MONGODB_DB_NAME: z.string().trim().min(1).default('Monitoring-tool'),
+  HRMS_DB_NAME: z.string().trim().min(1).default('HRMS'),
+  HRMS_AUTH_ENABLED: z
+    .string()
+    .optional()
+    .transform((val) => (val || '').trim().toLowerCase() === 'true'),
+  ENABLE_BACKGROUND_JOBS: z
+    .string()
+    .optional()
+    .transform((val) => (val || '').trim().toLowerCase() === 'true'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   TRUST_PROXY: z
     .string()

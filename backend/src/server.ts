@@ -11,9 +11,16 @@ async function bootstrap() {
     // Connect to database
     await connectDatabase();
 
-    // Phase 14: Start automated data retention lifecycle daemon
-    startRetentionCron();
-    startIdleAlertCron();
+    logger.info(`HRMS authentication: ${env.HRMS_AUTH_ENABLED ? 'ENABLED' : 'DISABLED'}`);
+
+    const runBackgroundJobs = env.NODE_ENV === 'production' || env.ENABLE_BACKGROUND_JOBS;
+    if (runBackgroundJobs) {
+      startRetentionCron();
+      startIdleAlertCron();
+      logger.info('Background jobs started: retentionCron, idleAlertCron');
+    } else {
+      logger.info('Background jobs skipped (NODE_ENV !== production and ENABLE_BACKGROUND_JOBS !== true).');
+    }
 
     const app = createApp();
 

@@ -21,9 +21,25 @@ export async function connectDatabase(): Promise<typeof mongoose> {
     dns.setServers(['8.8.8.8', '8.8.4.4']);
 
     const conn = await mongoose.connect(env.MONGODB_URI, {
+      dbName: env.MONGODB_DB_NAME,
       serverSelectionTimeoutMS: 5000,
       autoIndex: true,
     });
+
+    const connectedDbName = mongoose.connection.db?.databaseName || mongoose.connection.name;
+    if (
+      !connectedDbName ||
+      connectedDbName !== env.MONGODB_DB_NAME ||
+      connectedDbName === 'test' ||
+      connectedDbName === 'admin' ||
+      connectedDbName === env.HRMS_DB_NAME
+    ) {
+      logger.error(
+        `Database safety check failed: expected '${env.MONGODB_DB_NAME}', got '${connectedDbName || 'unknown'}'. Refusing to start.`
+      );
+      await mongoose.disconnect();
+      process.exit(1);
+    }
 
     return conn;
   } catch (error) {

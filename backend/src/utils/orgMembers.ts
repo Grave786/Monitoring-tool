@@ -4,6 +4,7 @@ import { User } from '../models/User.js';
 import { Employee } from '../models/Employee.js';
 import { Role } from '../models/Role.js';
 import { isPlatformRole } from '../config/roles.js';
+import { env } from '../config/env.js';
 
 export interface OrgMemberRecord {
   id: string;
@@ -17,6 +18,7 @@ export interface OrgMemberRecord {
   status: string;
   isActive: boolean;
   source: 'modern' | 'legacy';
+  authSource: 'local' | 'hrms';
   mustChangePassword: boolean;
   createdAt?: Date;
   lastLoginAt?: Date;
@@ -65,7 +67,7 @@ export async function getOrganisationMembers(
     User.find({ organisationId: orgObjectId })
       .select('-passwordHash -password -previewPassword')
       .lean(),
-    orgKeys.length > 0
+    !env.HRMS_AUTH_ENABLED && orgKeys.length > 0
       ? Employee.find({ org_id: { $in: orgKeys } })
           .select('-password -passwordHash -previewPassword')
           .lean()
@@ -127,6 +129,7 @@ export async function getOrganisationMembers(
       status,
       isActive,
       source: 'legacy',
+      authSource: 'local',
       mustChangePassword: Boolean(overlap?.mustChangePassword),
       createdAt: emp.created_at,
       lastLoginAt: emp.lastLoginAt || overlap?.lastLoginAt,
@@ -151,6 +154,7 @@ export async function getOrganisationMembers(
       status: norm.status,
       isActive: norm.isActive,
       source: 'modern',
+      authSource: u.authSource === 'hrms' ? 'hrms' : 'local',
       mustChangePassword: Boolean(u.mustChangePassword),
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt,
@@ -218,10 +222,18 @@ export async function checkUserSessionValidity(
   userId: string,
   tokenIssuedAtSeconds?: number
 ): Promise<{ valid: boolean; reason?: string; errorCode?: string }> {
-  const [user, employee] = await Promise.all([
-    User.findById(userId).select('status isActive passwordChangedAt').lean(),
-    Employee.findById(userId).select('status passwordChangedAt').lean(),
-  ]);
+  const user = await User.findById(userId)
+    .select('status isActive passwordChangedAt authSource')
+    .lean();
+  const skipLegacyEmployee = env.HRMS_AUTH_ENABLED && user?.authSource === 'hrms';
+  const employee =
+    !env.HRMS_AUTH_ENABLED && !skipLegacyEmployee
+      ? await Employee.findById(userId).select('status passwordChangedAt').lean()
+      : !env.HRMS_AUTH_ENABLED
+      ? null
+      : user
+      ? null
+      : await Employee.findById(userId).select('status passwordChangedAt').lean();
 
   if (!user && !employee) {
     return { valid: false, reason: 'User not found.', errorCode: 'USER_NOT_FOUND' };

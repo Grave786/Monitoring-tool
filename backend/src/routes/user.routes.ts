@@ -297,6 +297,15 @@ userRouter.patch('/:id', requirePermission('users.update'), async (req: Request,
       return;
     }
 
+    if (parsed.data.password !== undefined && targetMember.authSource === 'hrms') {
+      res.status(400).json({
+        success: false,
+        message: 'Password is managed in HRMS.',
+        errorCode: 'PASSWORD_MANAGED_IN_HRMS',
+      });
+      return;
+    }
+
     if (parsed.data.role && isPlatformRole(parsed.data.role)) {
       res.status(403).json({
         success: false,
@@ -529,6 +538,15 @@ userRouter.post('/:id/reset-password', requireRoles('admin'), requirePermission(
         success: false,
         message: 'User not found in this organisation.',
         errorCode: 'USER_NOT_FOUND',
+      });
+      return;
+    }
+
+    if (targetMember.authSource === 'hrms') {
+      res.status(400).json({
+        success: false,
+        message: 'Password is managed in HRMS.',
+        errorCode: 'PASSWORD_MANAGED_IN_HRMS',
       });
       return;
     }

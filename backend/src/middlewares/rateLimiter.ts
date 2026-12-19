@@ -12,6 +12,7 @@ interface RateLimiterOptions {
   message?: string;
   name?: string;
   logSecurityAudit?: boolean;
+  keyGenerator?: (req: Request) => string;
 }
 
 export function createRateLimiter(options: RateLimiterOptions) {
@@ -21,6 +22,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
     message = 'Too many requests. Please slow down and try again shortly.',
     name = 'rate_limiter',
     logSecurityAudit = false,
+    keyGenerator,
   } = options;
 
   const hits = new Map<string, RateLimitRecord>();
@@ -43,7 +45,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
 
   return (req: Request, res: Response, next: NextFunction): void => {
     const ip = extractClientIp(req);
-    const key = `${name}:${ip}`;
+    const key = keyGenerator ? `${name}:${keyGenerator(req)}` : `${name}:${ip}`;
     const now = Date.now();
 
     let record = hits.get(key);
@@ -103,6 +105,20 @@ export const authRateLimiter = createRateLimiter({
   name: 'auth_strict',
   message: 'Too many authentication attempts from this IP. Please wait 1 minute before trying again.',
   logSecurityAudit: true,
+});
+
+// Per email + IP limiter for login brute-force protection
+export const emailIpAuthRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10,
+  name: 'auth_email_ip',
+  message: 'Too many login attempts. Please try again later.',
+  logSecurityAudit: true,
+  keyGenerator: (req: Request) => {
+    const ip = extractClientIp(req);
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : 'unknown';
+    return `${email}:${ip}`;
+  },
 });
 
 // General API protection against denial-of-service

@@ -4,6 +4,8 @@ import { Permission, resolveEffectivePermissions, sanitizeTenantPermissions } fr
 import { Role } from '../models/Role.js';
 import { Employee } from '../models/Employee.js';
 import { Organisation } from '../models/Organisation.js';
+import { User } from '../models/User.js';
+import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 
 export async function resolveRequestPermissions(req: Request): Promise<Permission[]> {
@@ -18,11 +20,20 @@ export async function resolveRequestPermissions(req: Request): Promise<Permissio
   if (isPlatformRole(role)) {
     perms = resolveEffectivePermissions(role);
   } else {
-    const emp = req.user.userId
-      ? await Employee.findById(req.user.userId)
-          .select('role_id additional_permissions blocked_permissions')
-          .lean()
+    const userDoc = req.user.userId
+      ? await User.findById(req.user.userId).select('authSource role').lean()
       : null;
+
+    const emp =
+      !env.HRMS_AUTH_ENABLED && req.user.userId
+        ? await Employee.findById(req.user.userId)
+            .select('role_id additional_permissions blocked_permissions')
+            .lean()
+        : !userDoc && req.user.userId
+        ? await Employee.findById(req.user.userId)
+            .select('role_id additional_permissions blocked_permissions')
+            .lean()
+        : null;
 
     if (emp) {
       const roleDoc = emp.role_id

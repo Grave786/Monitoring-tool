@@ -777,7 +777,7 @@ export const UsersManagement: React.FC = () => {
                         Edit
                       </button>
                     )}
-                    {canResetUserPassword && (
+                    {canResetUserPassword && viewingUser.authSource !== 'hrms' && (
                       <button
                         type="button"
                         onClick={() => setPendingConfirm('reset')}
@@ -786,6 +786,11 @@ export const UsersManagement: React.FC = () => {
                         <KeyRound className="w-3.5 h-3.5" />
                         Reset Password
                       </button>
+                    )}
+                    {canResetUserPassword && viewingUser.authSource === 'hrms' && (
+                      <span className="text-xs text-slate-400 px-2">
+                        Password is managed in HRMS
+                      </span>
                     )}
                     {!isSelf && canDeleteUser && (
                       <button

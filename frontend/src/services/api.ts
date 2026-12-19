@@ -39,6 +39,7 @@ export interface User {
   status: 'active' | 'inactive' | 'suspended' | 'pending' | 'approved' | string;
   isActive?: boolean;
   source?: 'modern' | 'legacy';
+  authSource?: 'local' | 'hrms';
   mustChangePassword?: boolean;
   permissions?: string[];
   createdAt?: string;

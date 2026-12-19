@@ -40,7 +40,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onTabChange,
 }) => {
   const { user, organisation, refreshProfile, setAuthTokens } = useAuth();
-  const canChangePassword = user?.role === 'super_admin' || user?.role === 'admin';
+  const isHrmsUser = user?.authSource === 'hrms';
+  const canChangePassword = !isHrmsUser && (user?.role === 'super_admin' || user?.role === 'admin');
   const [activeTab, setActiveTab] = useState<ProfileTab>(
     initialTab === 'password' && canChangePassword ? 'password' : 'profile'
   );
@@ -350,7 +351,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       )}
 
       {/* Change Password Tab */}
-      {activeTab === 'password' && (
+      {isHrmsUser && (
+        <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 text-xs text-slate-300 flex items-center gap-2">
+          <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+          <span>Password is managed in HRMS</span>
+        </div>
+      )}
+      {activeTab === 'password' && !isHrmsUser && (
         <form
           onSubmit={handlePasswordSubmit}
           className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 space-y-4 backdrop-blur-sm shadow-xl"
