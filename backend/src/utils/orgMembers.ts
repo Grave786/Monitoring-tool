@@ -225,15 +225,9 @@ export async function checkUserSessionValidity(
   const user = await User.findById(userId)
     .select('status isActive passwordChangedAt authSource')
     .lean();
-  const skipLegacyEmployee = env.HRMS_AUTH_ENABLED && user?.authSource === 'hrms';
-  const employee =
-    !env.HRMS_AUTH_ENABLED && !skipLegacyEmployee
-      ? await Employee.findById(userId).select('status passwordChangedAt').lean()
-      : !env.HRMS_AUTH_ENABLED
-      ? null
-      : user
-      ? null
-      : await Employee.findById(userId).select('status passwordChangedAt').lean();
+  const employee = !env.HRMS_AUTH_ENABLED
+    ? await Employee.findById(userId).select('status passwordChangedAt').lean()
+    : null;
 
   if (!user && !employee) {
     return { valid: false, reason: 'User not found.', errorCode: 'USER_NOT_FOUND' };

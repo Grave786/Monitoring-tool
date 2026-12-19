@@ -92,10 +92,11 @@ export async function findEmployeeByEmail(
   normalizedEmail: string
 ): Promise<{ employee: HrmsEmployeeRecord | null; duplicateCount: number }> {
   try {
+    const emailLower = normalizedEmail.trim().toLowerCase();
     const col = getHrmsCollection('employees');
     const docs = await col
       .find(
-        { email: { $regex: `^${escapeRegex(normalizedEmail.trim())}$`, $options: 'i' } },
+        { email: { $regex: `^${escapeRegex(emailLower)}$`, $options: 'i' } },
         { projection: EMPLOYEE_PROJECTION }
       )
       .limit(2)

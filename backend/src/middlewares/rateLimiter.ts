@@ -69,6 +69,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
 
     if (currentHits >= max) {
       res.setHeader('Retry-After', resetTimeSeconds);
+      logger.warn(`AUTH_REFUSED reason=RATE_LIMITED limiter=${name}`);
       logger.warn(`Rate limit exceeded [${name}] for IP ${ip} on ${req.method} ${req.originalUrl}`);
 
       if (logSecurityAudit) {

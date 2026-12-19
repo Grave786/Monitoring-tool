@@ -20,16 +20,8 @@ export async function resolveRequestPermissions(req: Request): Promise<Permissio
   if (isPlatformRole(role)) {
     perms = resolveEffectivePermissions(role);
   } else {
-    const userDoc = req.user.userId
-      ? await User.findById(req.user.userId).select('authSource role').lean()
-      : null;
-
     const emp =
       !env.HRMS_AUTH_ENABLED && req.user.userId
-        ? await Employee.findById(req.user.userId)
-            .select('role_id additional_permissions blocked_permissions')
-            .lean()
-        : !userDoc && req.user.userId
         ? await Employee.findById(req.user.userId)
             .select('role_id additional_permissions blocked_permissions')
             .lean()
