@@ -53,7 +53,7 @@ class AgentSettings(BaseSettings):
     agent_name: str = Field(default="WindowsMonitoringAgent", alias="AGENT_NAME")
     agent_version: str = Field(default="1.0.4", alias="AGENT_VERSION")
     api_base_url: str = Field(
-        default="https://monitoring-tool-hy1x.onrender.com/api/v1",
+        default="https://monitoring-tool-d93a.onrender.com/api/v1",
         alias="API_BASE_URL",
     )
     organisation_id: str = Field(default="", alias="ORGANISATION_ID")

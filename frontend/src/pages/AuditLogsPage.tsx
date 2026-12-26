@@ -93,8 +93,8 @@ export const AuditLogsPage: React.FC = () => {
     critical: 0,
   };
 
-  const getSeverityBadge = (sev: string) => {
-    switch (sev.toLowerCase()) {
+  const getSeverityBadge = (sev?: string) => {
+    switch (String(sev ?? '').toLowerCase()) {
       case 'critical':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-500/15 text-rose-400 border border-rose-500/30">
@@ -120,8 +120,8 @@ export const AuditLogsPage: React.FC = () => {
     }
   };
 
-  const getCategoryColor = (cat: string) => {
-    switch (cat.toLowerCase()) {
+  const getCategoryColor = (cat?: string) => {
+    switch (String(cat ?? '').toLowerCase()) {
       case 'authentication':
         return 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20';
       case 'user_management':

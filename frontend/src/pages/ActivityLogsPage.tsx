@@ -159,8 +159,8 @@ export const ActivityLogsPage: React.FC = () => {
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
   };
 
-  const getCategoryMeta = (cat: string) => {
-    switch (cat.toLowerCase()) {
+  const getCategoryMeta = (cat?: string) => {
+    switch (String(cat ?? '').toLowerCase()) {
       case 'development':
         return {
           label: 'Development',

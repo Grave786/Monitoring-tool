@@ -240,13 +240,14 @@ export const UsersManagement: React.FC = () => {
     }
   };
 
-  const getPolicyBadge = (userRole: string) => {
+  const getPolicyBadge = (userRole?: string) => {
+    const normalizedRole = String(userRole ?? '').trim().toLowerCase();
     const customMatch = customRoles.find(
-      (r) => r.normalizedName === userRole.toLowerCase()
+      (r) => String(r?.normalizedName || r?.name || '').trim().toLowerCase() === normalizedRole
     );
     const isLevel1 = customMatch
       ? customMatch.monitoringLevel === 'level_1'
-      : ['hr', 'manager', 'bda', 'admin'].includes(userRole);
+      : ['hr', 'manager', 'bda', 'admin'].includes(normalizedRole);
 
     if (isLevel1) {
       return (
@@ -403,7 +404,7 @@ export const UsersManagement: React.FC = () => {
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-brand-300">
-                          {u.name.substring(0, 2).toUpperCase()}
+                          {(u.name || 'U').substring(0, 2).toUpperCase()}
                         </div>
                         <div>
                           <div className="flex items-center gap-2">

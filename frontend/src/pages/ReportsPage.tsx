@@ -144,8 +144,8 @@ export const ReportsPage: React.FC = () => {
     averageDailyTotalHours: 0,
   };
 
-  const getCategoryColor = (cat: string) => {
-    switch (cat.toLowerCase()) {
+  const getCategoryColor = (cat?: string) => {
+    switch (String(cat ?? '').toLowerCase()) {
       case 'development':
         return 'bg-indigo-500';
       case 'communication':

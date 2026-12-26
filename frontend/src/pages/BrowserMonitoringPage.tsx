@@ -157,8 +157,8 @@ export const BrowserMonitoringPage: React.FC = () => {
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
   };
 
-  const getCategoryColor = (category: string) => {
-    switch (category.toLowerCase()) {
+  const getCategoryColor = (category?: string) => {
+    switch (String(category ?? '').toLowerCase()) {
       case 'productivity':
         return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20';
       case 'communication':
